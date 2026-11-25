@@ -1,10 +1,13 @@
-"""The one launch file: Gazebo with the Gen3 + Robotiq 2F-140 (arm at the SRDF "Home" pose), optional wrist camera,
-optional move_group (+ RViz). Everything is configured in config/gr_blocks.json (each "_field" key lists the options of
-"field"). Edit the json in the source folder, rebuild, launch:
+"""The one launch file, for the simulation and the real arm ("mode" in config/gr_blocks.json). Everything is configured
+in that json (each "_field" key lists the options of "field"). Edit the json in the source folder, rebuild, launch:
 
     ros2 launch gr_blocks_ros gr_blocks.launch.py
 
-No MoveIt unless "moveit" is true; no weld plugins, no scripts. Nothing moves the arm; it is spawned at Home.
+mode "sim":  Gazebo with the Gen3 + Robotiq 2F-140 (arm at the SRDF "Home" pose), optional wrist camera, optional
+             move_group (+ RViz). Nothing moves the arm; it is spawned at Home.
+mode "real": the Kortex driver for the real Gen3 + 2F-140 at "robot_ip" (or Kortex's fake hardware with
+             "use_fake_hardware": true, which starts at Home), the controllers, optional move_group (+ RViz).
+             Nothing moves the arm.
 
 How the arm starts at Home:
   1. the Home joint values are read from the same SRDF MoveIt uses (kinova_example/config/2f140/gen3_2f140.srdf);
@@ -141,12 +144,11 @@ def gui_config_file(camera_pose):
     return path
 
 
-def moveit_actions(rviz_on, camera):
-    """move_group (collision-aware planning, IK) and optionally RViz; same MoveIt config as the old pipeline."""
+def build_moveit_config(camera, real=None):
+    """MoveIt's config (and the robot description, from gen3.xacro) for the sim, or with `real` = the json for the real
+    arm: then the description carries the Kortex driver's hardware parameters, and ros2_control_node uses it too."""
     srdf_dir = os.path.join(get_package_share_directory("kinova_example"), "config", "2f140")
     kortex_description = get_package_share_directory("kortex_description")
-    use_sim_time = {"use_sim_time": True}
-
     mappings = {
         "robot_ip": "xxx.yyy.zzz.www",
         "use_fake_hardware": "false",
@@ -156,7 +158,17 @@ def moveit_actions(rviz_on, camera):
         "sim_gazebo": "true",
         "vision": "true" if camera else "false",  # same model as the simulated robot
     }
-    moveit_config = (
+    if real is not None:
+        mappings.update({
+            "robot_ip": real["robot_ip"],
+            "use_fake_hardware": str(real["use_fake_hardware"]).lower(),
+            "sim_gazebo": "false",
+            "gripper_max_velocity": str(float(real["gripper_max_velocity"])),
+            "gripper_max_force": str(float(real["gripper_max_force"])),
+            "use_internal_bus_gripper_comm": str(real["use_internal_bus_gripper_comm"]).lower(),
+            "initial_positions_file": home_positions_file(),  # fake hardware starts at Home (the real arm ignores it)
+        })
+    return (
         MoveItConfigsBuilder("gen3", package_name=MOVEIT_PKG)
         .robot_description(file_path=os.path.join(kortex_description, "robots", "gen3.xacro"), mappings=mappings)
         .robot_description_semantic(file_path=os.path.join(srdf_dir, "gen3_2f140.srdf"))
@@ -166,6 +178,11 @@ def moveit_actions(rviz_on, camera):
         .planning_pipelines(pipelines=["ompl"])
         .to_moveit_configs()
     )
+
+
+def moveit_actions(rviz_on, moveit_config, sim_time):
+    """move_group (collision-aware planning, IK) and optionally RViz; same MoveIt config as the old pipeline."""
+    use_sim_time = {"use_sim_time": sim_time}
     move_group = Node(
         package="moveit_ros_move_group",
         executable="move_group",
@@ -196,8 +213,10 @@ def launch_setup(context):
     controllers_file = os.path.join(share, "config", "ros2_controllers_2f140_sim.yaml")  # names finger_joint for the 2F-140
     with open(os.path.join(share, "config", "gr_blocks.json")) as f:
         cfg = json.load(f)
+    if cfg.get("mode") == "real":
+        return real_actions(cfg)
     if cfg.get("mode") != "sim":
-        raise RuntimeError(f"gr_blocks.json mode {cfg.get('mode')!r}: only 'sim' is supported so far ('real' comes next)")
+        raise RuntimeError(f"gr_blocks.json mode {cfg.get('mode')!r}: expected 'sim' or 'real'")
     controllers_file = controllers_with_gain(controllers_file, cfg["position_gain"])
     gui, camera = cfg["gui"], cfg["camera"]
     world = cfg["world"]
@@ -280,7 +299,52 @@ def launch_setup(context):
         detach_all = ExecuteProcess(cmd=["python3", "-c", DETACH_ALL.replace("{letters}", LETTERS).replace("{{", "{").replace("}}", "}")], output="screen")
         actions.append(RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[detach_all])))
     if cfg["moveit"]:
-        actions += moveit_actions(cfg["rviz"], camera)
+        actions += moveit_actions(cfg["rviz"], build_moveit_config(camera), sim_time=True)
+    return actions
+
+
+# The real arm's controllers, from kinova_example (the 2F-140 counterpart of Kortex's file: names finger_joint, adds fault_controller)
+REAL_CONTROLLERS_FILE = ("kinova_example", "config/2f140/ros2_controllers_2f140.yaml")
+
+
+def real_actions(cfg):
+    """mode "real": robot_state_publisher, the Kortex driver (ros2_control_node with the hardware interface named in the
+    robot description; Kortex's mock hardware when use_fake_hardware), the controllers started one after another,
+    a static TF world -> base_link, and move_group (+ RViz) if "moveit". The sim-only keys of the json are not used."""
+    pkg, rel = REAL_CONTROLLERS_FILE
+    controllers_file = os.path.join(get_package_share_directory(pkg), rel)
+    moveit_config = build_moveit_config(cfg["camera"], real=cfg)
+    robot_description = moveit_config.robot_description  # {"robot_description": urdf string}
+
+    robot_state_publisher = Node(
+        package="robot_state_publisher",
+        executable="robot_state_publisher",
+        output="both",
+        parameters=[robot_description],
+    )
+    ros2_control_node = Node(
+        package="controller_manager",
+        executable="ros2_control_node",
+        parameters=[controllers_file],
+        remappings=[("/controller_manager/robot_description", "/robot_description")],
+        output="both",
+    )
+    static_tf = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        output="log",
+        arguments=["--frame-id", "world", "--child-frame-id", "base_link"],
+    )
+    names = CONTROLLERS + ([] if cfg["use_fake_hardware"] else ["fault_controller"])  # mock hardware has no faults
+    spawners = [
+        Node(package="controller_manager", executable="spawner", arguments=[name, "-c", "/controller_manager"])
+        for name in names
+    ]
+    chain = [RegisterEventHandler(OnProcessExit(target_action=a, on_exit=[b])) for a, b in zip(spawners, spawners[1:])]
+
+    actions = [robot_state_publisher, ros2_control_node, static_tf, spawners[0], *chain]
+    if cfg["moveit"]:
+        actions += moveit_actions(cfg["rviz"], moveit_config, sim_time=False)
     return actions
 
 
