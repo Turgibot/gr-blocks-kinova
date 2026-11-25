@@ -23,6 +23,8 @@ import re
 import tempfile
 import xml.etree.ElementTree as ET
 
+import yaml
+
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import AppendEnvironmentVariable, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler
@@ -307,12 +309,28 @@ def launch_setup(context):
 REAL_CONTROLLERS_FILE = ("kinova_example", "config/2f140/ros2_controllers_2f140.yaml")
 
 
+def controllers_with_local_joint_states(yaml_path):
+    """Copy of the real controllers file with joint_state_broadcaster publishing on its own topic
+    (/joint_state_broadcaster/joint_states, use_local_topics), so that finger_joint_relay owns /joint_states."""
+    with open(yaml_path) as f:
+        params = yaml.safe_load(f)
+    params.setdefault("joint_state_broadcaster", {}).setdefault("ros__parameters", {})["use_local_topics"] = True
+    path = os.path.join(tempfile.gettempdir(), "gr_blocks_ros_controllers_real.yaml")
+    with open(path, "w") as f:
+        yaml.safe_dump(params, f)
+    return path
+
+
 def real_actions(cfg):
     """mode "real": robot_state_publisher, the Kortex driver (ros2_control_node with the hardware interface named in the
     robot description; Kortex's mock hardware when use_fake_hardware), the controllers started one after another,
-    a static TF world -> base_link, and move_group (+ RViz) if "moveit". The sim-only keys of the json are not used."""
+    a static TF world -> base_link, finger_joint_relay, and move_group (+ RViz) if "moveit". The sim-only keys of the json
+    are not used.
+
+    The driver's finger_joint is not the URDF angle (gr_blocks_ros/gripper.py): joint_state_broadcaster publishes on its own
+    topic and finger_joint_relay republishes /joint_states with finger_joint translated, for MoveIt, RViz and TF."""
     pkg, rel = REAL_CONTROLLERS_FILE
-    controllers_file = os.path.join(get_package_share_directory(pkg), rel)
+    controllers_file = controllers_with_local_joint_states(os.path.join(get_package_share_directory(pkg), rel))
     moveit_config = build_moveit_config(cfg["camera"], real=cfg)
     robot_description = moveit_config.robot_description  # {"robot_description": urdf string}
 
@@ -342,7 +360,8 @@ def real_actions(cfg):
     ]
     chain = [RegisterEventHandler(OnProcessExit(target_action=a, on_exit=[b])) for a, b in zip(spawners, spawners[1:])]
 
-    actions = [robot_state_publisher, ros2_control_node, static_tf, spawners[0], *chain]
+    relay = Node(package="gr_blocks_ros", executable="finger_joint_relay", output="screen")
+    actions = [robot_state_publisher, ros2_control_node, static_tf, relay, spawners[0], *chain]
     if cfg["moveit"]:
         actions += moveit_actions(cfg["rviz"], moveit_config, sim_time=False)
     return actions

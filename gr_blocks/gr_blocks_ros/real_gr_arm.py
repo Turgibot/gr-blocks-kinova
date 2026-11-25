@@ -7,27 +7,20 @@ are reset by hand; a Kinova fault is cleared through fault_controller.
 """
 import time
 
-import numpy as np
 from control_msgs.action import ParallelGripperCommand
 from example_interfaces.srv import Trigger
 
 from gr_blocks_ros.gr_arm import GrArm, MoveHandle
-
-# finger_joint [rad] <-> gap between the fingers' contact surfaces [mm].
-# NOT MEASURED: a nominal straight line. The Kortex driver sends the Robotiq position as finger_joint / 0.81 * 100 %
-# (kortex_driver hardware_interface.cpp, written for the 2F-85), and the 2F-140 opens 140 mm at 0 % and closes at 100 %.
-# Replace with measured (angle, gap) pairs from the real gripper; keep the angles rising.
-_ANGLE = (0.0, 0.81)
-_GAP_MM = (140.0, 0.0)
+from gr_blocks_ros.gripper import DRIVER_TABLE, MODEL_TABLE, angle_to_mm
 
 CUBE_MM = 45.0  # cube width (experiment.CUBE_SIZE)
 SQUEEZE_MM = 15.0  # grasp: command the gap this far below the cube width, so the fingers stall on the cube
-GRASP_TOLERANCE_MM = 8.0  # grasp check: the gap after closing must be within this of CUBE_MM (wide while _GAP_MM is not measured)
+GRASP_TOLERANCE_MM = 8.0  # grasp check: the gap after closing must be within this of CUBE_MM (wide while DRIVER_TABLE is not measured)
 GRIPPER_TIMEOUT = 10.0  # s, longest wait for a gripper move
 
 
 class RealGrArm(GrArm):
-    GRIPPER_TABLE = (_ANGLE, _GAP_MM)
+    GRIPPER_TABLE = DRIVER_TABLE  # commands go to the driver, in its units (gripper.py)
 
     def __init__(self, fake=False, **kwargs):
         """fake: the driver runs Kortex's fake hardware ("use_fake_hardware" in gr_blocks.json): the fingers close to the
@@ -73,13 +66,14 @@ class RealGrArm(GrArm):
         return handle
 
     def gripper_mm(self):
-        """The current gap between the fingers' contact surfaces [mm], from finger_joint and GRIPPER_TABLE."""
+        """The current gap between the fingers' contact surfaces [mm], from /joint_states. finger_joint there is in model
+        units (finger_joint_relay translates the driver's value), so it is read with MODEL_TABLE."""
         deadline = time.monotonic() + 5.0
         while "finger_joint" not in self._joints:  # filled by the executor thread
             if time.monotonic() > deadline:
                 raise RuntimeError("no finger_joint in /joint_states")
             time.sleep(0.05)
-        return float(np.interp(self._joints["finger_joint"], _ANGLE, _GAP_MM))
+        return angle_to_mm(self._joints["finger_joint"], MODEL_TABLE)
 
     # ---- holding a cube: the fingers alone ----
     def _grasp(self, letter):

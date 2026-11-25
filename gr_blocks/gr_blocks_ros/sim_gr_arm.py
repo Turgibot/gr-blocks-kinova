@@ -11,11 +11,7 @@ from gz.msgs10.empty_pb2 import Empty
 from gz.transport13 import Node as GzNode
 
 from gr_blocks_ros.gr_arm import GrArm, MoveHandle
-
-# finger_joint [rad] -> gap between the finger pad frames [mm], measured in the sim (docs/PHASE2_NOTES.md, gripper_gap)
-_ANGLE = (0.0, 0.2, 0.4, 0.5, 0.6, 0.7)
-_FRAME_GAP_MM = (134.2, 105.4, 69.1, 50.0, 30.4, 10.6)
-_PAD_THICKNESS_MM = 7.5  # pad collision box along its normal (URDF); contact-surface gap = frame gap - this
+from gr_blocks_ros.gripper import MODEL_TABLE
 
 LETTERS = "ABEFHLMORSTW"  # the cubes: models block_<letter> in the world, each with a DetachableJoint (gr_blocks.launch.py)
 WORLD = "blocks_world"  # Gazebo world name
@@ -25,7 +21,7 @@ CLOSE_DURATION = 1.0  # s, closing the gripper on the cube
 
 
 class SimGrArm(GrArm):
-    GRIPPER_TABLE = (_ANGLE, tuple(g - _PAD_THICKNESS_MM for g in _FRAME_GAP_MM))
+    GRIPPER_TABLE = MODEL_TABLE  # Gazebo's finger_joint is the URDF joint itself
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

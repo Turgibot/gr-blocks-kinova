@@ -12,6 +12,8 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>control_msgs</exec_depend>
   <exec_depend>example_interfaces</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <exec_depend>kinova_example</exec_depend>
   <exec_depend>kinova_gen3_7dof_robotiq_2f_85_moveit_config</exec_depend>
   <exec_depend>moveit_ros_move_group</exec_depend>
