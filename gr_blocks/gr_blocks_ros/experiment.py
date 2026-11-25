@@ -9,7 +9,6 @@ A cell holds the cube there (None = empty).
 import json
 import os
 import select
-import subprocess
 import sys
 import termios
 import tty
@@ -19,15 +18,8 @@ import time
 import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import Pose
-from moveit_msgs.msg import CollisionObject, PlanningScene
-from moveit_msgs.srv import ApplyPlanningScene
-from shape_msgs.msg import SolidPrimitive
 
-from gz.msgs10.empty_pb2 import Empty
-from gz.transport13 import Node as GzNode
-
-from gr_blocks_ros.arm_mover import ArmMover
+from gr_blocks_ros.gr_arm import make_arm
 
 COLUMNS = 9
 ROWS = 9
@@ -47,14 +39,10 @@ TCP_OFFSET = 0.177  # m, from end_effector_link along its approach axis to the f
 
 # The three towers at the start, bottom to top, by column (worlds/blocks_world_long.sdf); each letter is the model block_<letter>.
 TOWERS = ((3, "RETH"), (4, "OMSL"), (5, "ABWF"))
-WORLD = "blocks_world"  # Gazebo world name
-BASE_Z = 0.30 + RAMP_HEIGHT  # m, height of base_link in the Gazebo world (table top 0.30 + the riser; gr_blocks.launch.py spawn z)
 
 OPEN_MM = 70.0  # gripper opening (contact-surface gap) while going to a target
 TARGET_DURATION = 4.0  # s, the arm's move from observe to a target
 GRIPPER_OPEN_FRACTION = 0.4  # the gripper opens within this fraction of TARGET_DURATION (it must finish before 50 %)
-CLOSE_MM = 52.0  # gripper opening when closed on a cube
-CLOSE_DURATION = 1.0  # s, closing the gripper on the cube
 TRANSIT_CLEARANCE = 0.05  # m, the held cube (and fingers) keep at least this distance from every cube on the way
 FINGER_MARGIN_Y = 0.02  # m, estimate: how far the closed fingers stick out past the held cube's sides (y), counted in the clearance
 DESCENT_SLOPE = 1.0  # dz/dy of the sideways descent after the tallest column (1.0 = 45 deg)
@@ -145,68 +133,31 @@ def read_line(prompt):
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 
+def load_config():
+    """config/gr_blocks.json (installed copy), the same file the launch reads."""
+    with open(os.path.join(get_package_share_directory("gr_blocks_ros"), "config", "gr_blocks.json")) as f:
+        return json.load(f)
+
+
 class Experiment:
-    def __init__(self):
+    def __init__(self, arm):
+        """arm: the GrArm that plays (make_arm builds the one for the mode in gr_blocks.json)."""
         self._db = None  # db[column][row], see _reset_board
         self._reset_board()
         # positions[column][row] = (x, y, z) of the centre of a cube at that cell, in base_link (not joint angles)
         self._positions = [[(TOWER_X, COLUMN_SPACING * (4 - column), TABLE_Z + FIRST_CUBE_Z + ROW_SPACING * row)
                             for row in range(ROWS)] for column in range(COLUMNS)]
-        self._gz = GzNode()  # sim only: the attach / detach topics of the cubes' DetachableJoint plugins (see attach)
-        letters = [letter for _, tower in TOWERS for letter in tower]
-        self._attach_pub = {letter: self._gz.advertise(f"/gr_blocks/attach/{letter}", Empty) for letter in letters}
-        self._detach_pub = {letter: self._gz.advertise(f"/gr_blocks/detach/{letter}", Empty) for letter in letters}
-        self._attached = None  # the letter of the cube attached to the gripper, if any
         self._observe_pose = None  # (position, quaternion) of end_effector_link at observe, recorded in start()
         self._vocabulary = load_vocabulary()
         self._word = None  # chosen in start()
         self._moves = 0  # pick and places done since the word was chosen
-        self._arm = ArmMover()
-
-    def attach(self, cube):
-        """Attach cube `cube` (its letter) to the gripper: from now on it keeps the position and orientation relative to the
-        gripper that it has at this moment, until release(cube). Only one cube can be attached at a time.
-
-        Sim only: a message to the cube's Gazebo DetachableJoint ("weld": true in gr_blocks.json); nothing happens without it.
-        """
-        if self._attached is not None:
-            raise RuntimeError(f"cube {self._attached} is already attached to the gripper: release it first")
-        self._attach_pub[cube].publish(Empty())
-        self._attached = cube
-
-    def release(self, cube):
-        """Undo attach(cube): the cube is left where it is and falls or rests under physics again."""
-        if self._attached != cube:
-            raise ValueError(f"cube {cube} is not attached to the gripper")
-        self._detach_pub[cube].publish(Empty())
-        self._attached = None
+        self._arm = arm
 
     def _add_table(self):
         """Put the table and the riser under the base into MoveIt's planning scene as collision boxes (see TABLE_CENTER),
         so no move goes through them."""
-        client = self._arm.create_client(ApplyPlanningScene, "/apply_planning_scene")
-        if not client.wait_for_service(timeout_sec=10.0):
-            raise RuntimeError("no /apply_planning_scene: is move_group running (moveit true in gr_blocks.json)?")
-        objects = []
-        for name, size, center in (("table", TABLE_SIZE, TABLE_CENTER),
-                                   ("ramp", RAMP_SIZE, (0.0, 0.0, -RAMP_HEIGHT / 2 - TABLE_GAP))):
-            box = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(v) for v in size])
-            pose = Pose()
-            pose.position.x, pose.position.y, pose.position.z = (float(v) for v in center)
-            pose.orientation.w = 1.0
-            obj = CollisionObject(id=name, operation=CollisionObject.ADD, primitives=[box], primitive_poses=[pose])
-            obj.header.frame_id = "base_link"
-            objects.append(obj)
-        scene = PlanningScene(is_diff=True)
-        scene.world.collision_objects = objects
-        future = client.call_async(ApplyPlanningScene.Request(scene=scene))  # ArmMover spins in its own thread
-        deadline = time.monotonic() + 10.0
-        while not future.done():
-            if time.monotonic() > deadline:
-                raise RuntimeError("/apply_planning_scene did not answer")
-            time.sleep(0.05)
-        if not future.result().success:
-            raise RuntimeError("MoveIt did not accept the table / riser collision objects")
+        self._arm.add_collision_boxes([("table", TABLE_SIZE, TABLE_CENTER),
+                                       ("ramp", RAMP_SIZE, (0.0, 0.0, -RAMP_HEIGHT / 2 - TABLE_GAP))])
 
     def _go_observe(self):
         """Every move starts and ends here: the arm at the `observe` pose (config/poses.json), the gripper open to OPEN_MM
@@ -241,27 +192,15 @@ class Experiment:
                 result = step()
                 print(f"[start] {label}: ok", flush=True)
                 return result
-            except (RuntimeError, TimeoutError, subprocess.TimeoutExpired) as error:
+            except (RuntimeError, TimeoutError) as error:
                 print(f"[start] {label}: failed: {error}", flush=True)
         raise RuntimeError(f"{label} failed {START_ATTEMPTS} times. Is the sim running (gr_blocks.launch.py, with MoveIt) "
                            "in this terminal's ROS_DOMAIN_ID / GZ_PARTITION?")
 
     def _reset_cubes(self):
-        """Teleport every cube to its starting place (Gazebo set_pose), whether or not it was moved.
-
-        Needs the sim in the same GZ_PARTITION as this process (the usual exports).
-        """
-        for column, tower in TOWERS:
-            for row, letter in enumerate(tower):
-                x, y, z = self._positions[column][row]
-                request = (f'name: "block_{letter}" position: {{x: {x} y: {y} z: {z + BASE_Z}}} '
-                           'orientation: {x: 0 y: 0 z: 0 w: 1}')
-                result = subprocess.run(
-                    ["gz", "service", "-s", f"/world/{WORLD}/set_pose", "--reqtype", "gz.msgs.Pose",
-                     "--reptype", "gz.msgs.Boolean", "--timeout", "3000", "--req", request],
-                    capture_output=True, text=True, timeout=10)
-                if "true" not in result.stdout:
-                    raise RuntimeError(f"could not teleport block_{letter}: {result.stdout.strip() or result.stderr.strip()}")
+        """Put every cube back in its starting tower (the arm's reset_cubes: a teleport in the sim), whether or not it was moved."""
+        self._arm.reset_cubes([(letter, self._positions[column][row])
+                               for column, tower in TOWERS for row, letter in enumerate(tower)])
 
     def start(self):
         """Start-up, each step with a time limit and START_ATTEMPTS tries (raises RuntimeError if one keeps failing): the
@@ -273,7 +212,7 @@ class Experiment:
         self._with_retry("adding the table and the riser to MoveIt", self._add_table)
         self._with_retry("moving the arm to observe", self._go_observe)
         # where _return_to_observe goes back to, in a straight line
-        self._observe_pose = self._with_retry("recording the observe pose", self._ee_pose)
+        self._observe_pose = self._with_retry("recording the observe pose", self._arm.ee_pose)
         print("[start] ready", flush=True)
         while True:
             print("Pick a word (minimal moves):", ", ".join(f"{w} ({n})" for w, n in self._vocabulary.items()))
@@ -356,7 +295,7 @@ class Experiment:
 
         The gripper opens to OPEN_MM within GRIPPER_OPEN_FRACTION of the arm's move, which starts at the same time. The
         first part of the way lines the gripper up on the approach line behind the cube (for a diagonal approach: higher
-        and further back); the last part is a straight line along `approach` to it (ArmMover align).
+        and further back); the last part is a straight line along `approach` to it (GrArm align).
         """
         cube = np.asarray(cube, float)
         position = self._grasp_position(cube, approach)
@@ -418,23 +357,12 @@ class Experiment:
         return [(float(y[i]), float(z[i])) for i in kept]
 
 
-    def _ee_pose(self):
-        """Current (position, quaternion x y z w) of end_effector_link in base_link, from TF."""
-        deadline = time.monotonic() + 5.0
-        while not self._arm._tf_buffer.can_transform("base_link", "end_effector_link", rclpy.time.Time()):
-            if time.monotonic() > deadline:
-                raise RuntimeError("no TF base_link -> end_effector_link")
-            time.sleep(0.05)
-        t = self._arm._tf_buffer.lookup_transform("base_link", "end_effector_link", rclpy.time.Time()).transform
-        return (np.array([t.translation.x, t.translation.y, t.translation.z]),
-                (t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w))
-
     def _return_to_observe(self):
         """Back to observe after a place: a straight line of the end effector to its pose at observe (recorded in start()),
         not a joint move, so the gripper does not sweep through the stacks (MoveIt does not know the cubes, only the table).
         The camera is on the last link, so the same end-effector pose gives the same view even if the joints differ a little."""
         position, orientation = self._observe_pose
-        distance = np.linalg.norm(position - self._ee_pose()[0])
+        distance = np.linalg.norm(position - self._arm.ee_pose()[0])
         arm = self._arm.move_ik(position, orientation=orientation, pointing=False, straight=True,
                                 duration=max(MIN_MOVE_DURATION, distance / OBSERVE_SPEED))
         gripper = self._arm.move_gripper_dist(OPEN_MM, 1.0)
@@ -445,17 +373,16 @@ class Experiment:
         """Straight line of the end effector to `position`, aiming at `target` (the aim keeps the orientation of the grasp);
         timed at TRANSIT_SPEED unless `duration` is given. Waits for it."""
         if duration is None:
-            now = self._arm._tf_buffer.lookup_transform("base_link", "end_effector_link", rclpy.time.Time()).transform.translation
-            distance = np.linalg.norm(np.asarray(position) - [now.x, now.y, now.z])
+            distance = np.linalg.norm(np.asarray(position) - self._arm.ee_pose()[0])
             duration = max(MIN_MOVE_DURATION, distance / TRANSIT_SPEED)
         self._arm.move_ik(position, target=target, pointing=True, straight=True, duration=duration).wait()
 
     def play(self, src_column, dest_column):
-        """Test move: the arm reaches the top cube of `src_column` with the gripper open, closes the gripper (the cube is attached),
+        """Test move: the arm reaches the top cube of `src_column` with the gripper open, grasps it (arm.grasp),
         lifts it straight up until its bottom is TRANSIT_CLEARANCE above the tallest column between source and destination,
         moves sideways (along y, same orientation) above the destination, coming down at DESCENT_SLOPE once the tallest column
         is passed but always TRANSIT_CLEARANCE from every cube (_transit_profile), lowers it straight down onto the stack in
-        `dest_column` (on the table if empty), releases the cube and opens the gripper, updates the db, backs up 10 cm along the
+        `dest_column` (on the table if empty), releases the cube and opens the gripper (arm.release), updates the db, backs up 10 cm along the
         approach and goes back to observe in a straight end-effector line (_return_to_observe, not a joint move).
 
         The approach is horizontal (+x), or diagonal (DIAGONAL_PITCH down) for the whole move when the pick or the place is on
@@ -463,7 +390,7 @@ class Experiment:
         the links stay off the table.
 
         The gripper opens on the way to the cube (see _reach) and stays open (OPEN_MM): the move ends at observe with the arm
-        and gripper as every move starts. If the move fails, a cube that is attached is released and the arm goes back to observe before the error is raised.
+        and gripper as every move starts. If the move fails, a cube that is held is released and the arm goes back to observe before the error is raised.
         """
         if not self._db[src_column][0]:
             raise ValueError(f"column {src_column} is empty: nothing to pick")
@@ -476,8 +403,7 @@ class Experiment:
             cube = np.array(self._positions[src_column][self._height(src_column) - 1])
             approach = self._approach(diagonal=min(pick_row, place_row) <= TILT_MAX_ROW)
             position = self._reach(cube, approach)
-            self._arm.move_gripper_dist(CLOSE_MM, CLOSE_DURATION).wait()  # close on the cube
-            self.attach(letter)  # the cube now keeps its place relative to the gripper
+            self._arm.grasp(letter)  # close on the cube: it now keeps its place relative to the gripper
             # the destination: the held cube goes where the cell centre `dest` is, so the end effector is where it was relative to the
             # cube at the pick (same approach, same _grasp_position). Every move below keeps the grasp's aim (orientation).
             dest = np.array(self._positions[dest_column][place_row])
@@ -496,8 +422,7 @@ class Experiment:
             above = np.array([0.0, 0.0, PLACE_CLEARANCE])  # straight down to just above the place, then set it down slowly
             self._straight(ee + above, dest + above)
             self._straight(ee, dest, duration=PLACE_LOWER_DURATION)  # lower it onto the stack (or the table)
-            self.release(letter)  # undo the attach just before opening the gripper: the cube stays on the stack
-            self._arm.move_gripper_dist(OPEN_MM, GRIPPER_OPEN_FRACTION * TARGET_DURATION).wait()
+            self._arm.release(letter, OPEN_MM, GRIPPER_OPEN_FRACTION * TARGET_DURATION)  # the cube stays on the stack, the gripper opens
             self._db[src_column][pick_row] = None  # the cube is now on top of the destination stack
             self._db[dest_column][place_row] = letter
             self._moves += 1  # a pick and place is done once the cube is on its new place
@@ -505,8 +430,11 @@ class Experiment:
             self._arm.move_ik(ee + retreat, target=dest + retreat, pointing=True, straight=True, duration=RETREAT_DURATION).wait()
             self._return_to_observe()
         except RuntimeError:
-            if self._attached:  # a failed move must not leave a cube attached: it would block every later move
-                self.release(self._attached)
+            try:
+                if self._arm.held:  # a failed move must not leave a cube held: it would block every later move
+                    self._arm.release(self._arm.held, OPEN_MM, GRIPPER_OPEN_FRACTION * TARGET_DURATION)
+            except RuntimeError as error:
+                print(f"could not release the cube: {error}")
             try:
                 self._return_to_observe()
             except RuntimeError as error:
@@ -517,7 +445,7 @@ class Experiment:
 def main():
     """python3 -m gr_blocks_ros.experiment   (the sim must be running, see docs/HANDOFF_SESSION4.md)"""
     rclpy.init()
-    experiment = Experiment()
+    experiment = Experiment(make_arm(load_config()))
     try:
         if experiment.start() is None:  # Esc
             return

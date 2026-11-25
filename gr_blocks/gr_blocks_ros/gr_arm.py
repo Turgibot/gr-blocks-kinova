@@ -1,11 +1,17 @@
-"""ArmMover: a ROS 2 node whose only purpose is to move the arm.
+"""GrArm: the abstract ROS 2 node that moves the arm, and make_arm, the factory that builds the arm for a mode.
 
 Basic operations are small helper methods. Complex movements (e.g. grab a cube from the side) are built later by
 calling these helpers in sequence.
+
+GrArm holds everything that is the same in the simulation and on the real arm (MoveIt planning, IK, straight lines, TF,
+the planning scene, the mm -> angle conversion of the gripper). What differs is abstract and lives in the subclasses:
+  SimGrArm  (sim_gr_arm.py)   Gazebo: welded grasp (DetachableJoint), cube reset by teleport
+  RealGrArm (real_gr_arm.py)  the real Gen3 + Robotiq 2F-140 (not written yet)
 """
 import atexit
 import threading
 import time
+from abc import ABC, abstractmethod
 
 import numpy as np
 import rclpy
@@ -13,12 +19,13 @@ from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import Pose
 from control_msgs.action import FollowJointTrajectory, ParallelGripperCommand
 from moveit_msgs.action import MoveGroup
-from moveit_msgs.msg import Constraints, JointConstraint, MoveItErrorCodes
-from moveit_msgs.srv import GetCartesianPath, GetPositionIK
+from moveit_msgs.msg import CollisionObject, Constraints, JointConstraint, MoveItErrorCodes, PlanningScene
+from moveit_msgs.srv import ApplyPlanningScene, GetCartesianPath, GetPositionIK
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from shape_msgs.msg import SolidPrimitive
 from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
@@ -27,11 +34,6 @@ EE_LINK = "end_effector_link"  # the tool frame that move_ik places
 # Axes of end_effector_link (from the URDF, finger_joint = 0): the fingertips are at +z (approach axis, 0.177 m ahead);
 # the pads sit at x = +-0.068 (closing axis); y is the third axis.
 ALIGN_STRAIGHT = 0.4  # align: this fraction of the start-to-goal distance (and of the duration) is the straight final approach
-
-# finger_joint [rad] -> gap between the finger pad frames [mm], measured in the sim (docs/PHASE2_NOTES.md, gripper_gap)
-_ANGLE = [0.0, 0.2, 0.4, 0.5, 0.6, 0.7]
-_FRAME_GAP_MM = [134.2, 105.4, 69.1, 50.0, 30.4, 10.6]
-_PAD_THICKNESS_MM = 7.5  # pad collision box along its normal (URDF); contact-surface gap = frame gap - this
 
 
 class MoveHandle:
@@ -153,7 +155,12 @@ def _aim_quaternion(position, target, roll=0.0):
     return _quaternion(Rroll @ R)
 
 
-class ArmMover(Node):
+class GrArm(Node, ABC):
+    """Abstract: build a SimGrArm or RealGrArm (make_arm). A subclass defines GRIPPER_TABLE and the abstract methods."""
+
+    # finger_joint angles [rad] and the gap between the fingers' contact surfaces at each [mm] (gap falls as the angle rises)
+    GRIPPER_TABLE = None  # ((angle, ...), (mm, ...)), set by the subclass
+
     def __init__(self, collision_check=True, pointing=False, align=False):
         """Default behaviour of the moves; each move may later override it.
 
@@ -161,7 +168,10 @@ class ArmMover(Node):
         pointing:        True = the gripper's approach axis aims at a target point.
         align:           (only with pointing) True = first line up with the target, then go straight to it.
         """
-        super().__init__("arm_mover")
+        if self.GRIPPER_TABLE is None:
+            raise TypeError(f"{type(self).__name__} does not define GRIPPER_TABLE")
+        super().__init__("gr_arm")
+        self._held = None  # the letter of the cube in the gripper (between grasp and release), if any
         if align and not pointing:
             raise ValueError("align needs pointing=True")
         self._collision_check = bool(collision_check)
@@ -191,73 +201,104 @@ class ArmMover(Node):
         self._spin_thread.join(timeout=2.0)
 
     # ---- gripper ----
+    @abstractmethod
     def move_gripper_angle(self, angle, duration=1.0):
-        """Start moving finger_joint to `angle` (rad) in `duration` seconds; returns a MoveHandle.
-
-        The gripper action has no duration, so a timer sends a waypoint every 0.1 s (a straight line in angle from the
-        current finger_joint position); the handle finishes when the last waypoint is reached (about `duration` s).
-        """
-        if duration <= 0:
-            raise ValueError(f"duration must be > 0, got {duration}")
-        if not self._gripper.wait_for_server(timeout_sec=10.0):
-            raise RuntimeError("no /robotiq_gripper_controller/gripper_cmd: is the sim running in this ROS_DOMAIN_ID?")
-        deadline = time.monotonic() + 5.0
-        while "finger_joint" not in self._joints:  # filled by the executor thread
-            if time.monotonic() > deadline:
-                raise RuntimeError("no finger_joint in /joint_states")
-            time.sleep(0.05)
-        start = self._joints["finger_joint"]
-        steps = max(1, round(duration / 0.1))
-        handle = MoveHandle()
-        state = {"k": 0, "goal": None}
-
-        def on_result(fut):
-            handle._finish()
-
-        def on_response(fut):
-            state["goal"] = fut.result()
-            if not state["goal"].accepted:
-                handle._finish("gripper goal rejected")
-            elif state["k"] == steps:  # the last waypoint: finished when it is reached
-                state["goal"].get_result_async().add_done_callback(on_result)
-
-        def tick():
-            if handle.done():
-                timer.cancel()
-                return
-            state["k"] += 1
-            goal = ParallelGripperCommand.Goal()
-            goal.command.name = ["finger_joint"]
-            goal.command.position = [float(start + (angle - start) * state["k"] / steps)]
-            self._gripper.send_goal_async(goal).add_done_callback(on_response)
-            if state["k"] == steps:
-                timer.cancel()
-
-        def cancel():
-            timer.cancel()
-            if state["goal"] is not None:
-                state["goal"].cancel_goal_async()
-
-        timer = self.create_timer(duration / steps, tick)
-        handle._cancel_fn = cancel
-        return handle
+        """Start moving finger_joint to `angle` (rad) in about `duration` seconds; returns a MoveHandle."""
 
     def move_gripper_dist(self, mm, duration=1.0):
         """Open the gripper so the contact surfaces of the fingers are `mm` millimetres apart (0.0 to 100.0).
 
-        mm is converted to a finger_joint angle by interpolating the measured table above (frame gap - pad thickness),
-        then move_gripper_angle starts the move, taking `duration` seconds. Returns its MoveHandle.
+        mm is converted to a finger_joint angle by interpolating the subclass's GRIPPER_TABLE, then move_gripper_angle
+        starts the move, taking `duration` seconds. Returns its MoveHandle.
         """
         if not 0.0 <= mm <= 100.0:
             raise ValueError(f"mm must be in 0.0..100.0, got {mm}")
-        surface_gap_mm = [g - _PAD_THICKNESS_MM for g in _FRAME_GAP_MM]
-        return self.move_gripper_angle(np.interp(mm, surface_gap_mm[::-1], _ANGLE[::-1]), duration)  # np.interp clamps outside the table
+        angles, gaps_mm = self.GRIPPER_TABLE
+        return self.move_gripper_angle(np.interp(mm, gaps_mm[::-1], angles[::-1]), duration)  # np.interp clamps outside the table
 
     def open(self, mm):
         """TODO: open the gripper so the contact surfaces of the fingers are `mm` millimetres apart."""
 
     def close(self):
         """TODO: close the gripper."""
+
+    # ---- holding a cube ----
+    @property
+    def held(self):
+        """The letter of the cube in the gripper (after grasp, until release), or None."""
+        return self._held
+
+    def grasp(self, letter):
+        """Close the gripper on cube `letter`, which the gripper surrounds already; blocks until it is held (raises
+        RuntimeError if not). From then on the cube keeps its place relative to the gripper until release(letter).
+        Only one cube can be held at a time."""
+        if self._held is not None:
+            raise RuntimeError(f"cube {self._held} is already held: release it first")
+        self._grasp(letter)
+        self._held = letter
+
+    def release(self, letter, open_mm, duration):
+        """Let go of cube `letter`, leaving it where it is, and open the gripper to `open_mm` in `duration` s; blocks."""
+        if self._held != letter:
+            raise ValueError(f"cube {letter} is not held")
+        self._held = None  # even if opening fails, the cube is no longer held on purpose
+        self._release(letter, open_mm, duration)
+
+    @abstractmethod
+    def _grasp(self, letter):
+        """Subclass: close on cube `letter` and make it held (see grasp)."""
+
+    @abstractmethod
+    def _release(self, letter, open_mm, duration):
+        """Subclass: let go of cube `letter` and open to `open_mm` (see release)."""
+
+    # ---- the cubes and the robot ----
+    @abstractmethod
+    def reset_cubes(self, cubes):
+        """Put every cube back where it starts. cubes: [(letter, (x, y, z) of its centre in base_link), ...]. Blocks;
+        raises RuntimeError if it fails."""
+
+    @abstractmethod
+    def recover(self):
+        """Clear a fault of the robot after a failed move, so it can move again (nothing to do where there are no faults)."""
+
+    # ---- queries and the planning scene ----
+    def ee_pose(self):
+        """Current (position, quaternion x y z w) of end_effector_link in base_link, from TF."""
+        deadline = time.monotonic() + 5.0
+        while not self._tf_buffer.can_transform("base_link", EE_LINK, rclpy.time.Time()):
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"no TF base_link -> {EE_LINK}")
+            time.sleep(0.05)
+        t = self._tf_buffer.lookup_transform("base_link", EE_LINK, rclpy.time.Time()).transform
+        return (np.array([t.translation.x, t.translation.y, t.translation.z]),
+                (t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w))
+
+    def add_collision_boxes(self, boxes):
+        """Add boxes to MoveIt's planning scene, so no move goes through them. boxes: [(name, (dx, dy, dz) size,
+        (x, y, z) centre in base_link), ...], axis-aligned. Blocks; raises RuntimeError if MoveIt does not accept them."""
+        client = self.create_client(ApplyPlanningScene, "/apply_planning_scene")
+        if not client.wait_for_service(timeout_sec=10.0):
+            raise RuntimeError("no /apply_planning_scene: is move_group running (moveit true in gr_blocks.json)?")
+        objects = []
+        for name, size, center in boxes:
+            box = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(v) for v in size])
+            pose = Pose()
+            pose.position.x, pose.position.y, pose.position.z = (float(v) for v in center)
+            pose.orientation.w = 1.0
+            obj = CollisionObject(id=name, operation=CollisionObject.ADD, primitives=[box], primitive_poses=[pose])
+            obj.header.frame_id = "base_link"
+            objects.append(obj)
+        scene = PlanningScene(is_diff=True)
+        scene.world.collision_objects = objects
+        future = client.call_async(ApplyPlanningScene.Request(scene=scene))  # the node spins in its own thread
+        deadline = time.monotonic() + 10.0
+        while not future.done():
+            if time.monotonic() > deadline:
+                raise RuntimeError("/apply_planning_scene did not answer")
+            time.sleep(0.05)
+        if not future.result().success:
+            raise RuntimeError(f"MoveIt did not accept the collision objects {[name for name, _, _ in boxes]}")
 
     # ---- arm: joint space (FK) ----
     def move_fk(self, angles, duration=3.0, collision=None):
@@ -489,3 +530,15 @@ class ArmMover(Node):
 
     def go_gaze(self):
         """TODO: move_fk(poses['gaze']) (camera sees all cubes; today called 'observe' in poses.json)."""
+
+
+def make_arm(cfg):
+    """The factory: the GrArm subclass for cfg["mode"] (config/gr_blocks.json): "sim" -> SimGrArm, "real" -> RealGrArm.
+    The subclass is imported here, so the real arm never needs the Gazebo Python modules."""
+    mode = cfg.get("mode")
+    if mode == "sim":
+        from gr_blocks_ros.sim_gr_arm import SimGrArm
+        return SimGrArm()
+    if mode == "real":
+        raise NotImplementedError("mode 'real': RealGrArm is not written yet")
+    raise ValueError(f"unknown mode {mode!r} in gr_blocks.json (expected 'sim' or 'real')")

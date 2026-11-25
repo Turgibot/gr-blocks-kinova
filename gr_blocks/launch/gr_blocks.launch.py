@@ -196,6 +196,8 @@ def launch_setup(context):
     controllers_file = os.path.join(share, "config", "ros2_controllers_2f140_sim.yaml")  # names finger_joint for the 2F-140
     with open(os.path.join(share, "config", "gr_blocks.json")) as f:
         cfg = json.load(f)
+    if cfg.get("mode") != "sim":
+        raise RuntimeError(f"gr_blocks.json mode {cfg.get('mode')!r}: only 'sim' is supported so far ('real' comes next)")
     controllers_file = controllers_with_gain(controllers_file, cfg["position_gain"])
     gui, camera = cfg["gui"], cfg["camera"]
     world = cfg["world"]

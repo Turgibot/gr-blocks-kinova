@@ -1,4 +1,7 @@
 {
+  "mode": "sim",
+  "_mode": "sim | real  (sim: Gazebo, SimGrArm; real: the real Gen3, RealGrArm, not written yet). The experiment's make_arm and the launch both read it",
+
   "gui": true,
   "_gui": "true | false  (false = Gazebo server only, no window)",
 
