@@ -6,7 +6,7 @@ calling these helpers in sequence.
 GrArm holds everything that is the same in the simulation and on the real arm (MoveIt planning, IK, straight lines, TF,
 the planning scene, the mm -> angle conversion of the gripper). What differs is abstract and lives in the subclasses:
   SimGrArm  (sim_gr_arm.py)   Gazebo: welded grasp (DetachableJoint), cube reset by teleport
-  RealGrArm (real_gr_arm.py)  the real Gen3 + Robotiq 2F-140 (not written yet)
+  RealGrArm (real_gr_arm.py)  the real Gen3 + Robotiq 2F-140 (Kortex driver): fingers-only grasp, cube reset by hand
 """
 import atexit
 import threading
@@ -540,5 +540,6 @@ def make_arm(cfg):
         from gr_blocks_ros.sim_gr_arm import SimGrArm
         return SimGrArm()
     if mode == "real":
-        raise NotImplementedError("mode 'real': RealGrArm is not written yet")
+        from gr_blocks_ros.real_gr_arm import RealGrArm
+        return RealGrArm(fake=cfg["use_fake_hardware"])
     raise ValueError(f"unknown mode {mode!r} in gr_blocks.json (expected 'sim' or 'real')")

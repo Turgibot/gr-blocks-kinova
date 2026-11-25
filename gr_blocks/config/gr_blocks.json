@@ -1,6 +1,6 @@
 {
   "mode": "sim",
-  "_mode": "sim | real  (sim: Gazebo, SimGrArm; real: the real Gen3 through the Kortex driver, RealGrArm, not written yet). The experiment's make_arm and the launch both read it. Keys marked (sim) or (real) are used in that mode only",
+  "_mode": "sim | real  (sim: Gazebo, SimGrArm; real: the real Gen3 through the Kortex driver, RealGrArm). The experiment's make_arm and the launch both read it. Keys marked (sim) or (real) are used in that mode only",
 
   "robot_ip": "192.168.1.10",
   "_robot_ip": "(real) IP address of the Gen3",

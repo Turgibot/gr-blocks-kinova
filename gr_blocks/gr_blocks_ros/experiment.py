@@ -194,8 +194,8 @@ class Experiment:
                 return result
             except (RuntimeError, TimeoutError) as error:
                 print(f"[start] {label}: failed: {error}", flush=True)
-        raise RuntimeError(f"{label} failed {START_ATTEMPTS} times. Is the sim running (gr_blocks.launch.py, with MoveIt) "
-                           "in this terminal's ROS_DOMAIN_ID / GZ_PARTITION?")
+        raise RuntimeError(f"{label} failed {START_ATTEMPTS} times. Is gr_blocks.launch.py running (with MoveIt) "
+                           "in this terminal's ROS_DOMAIN_ID (and GZ_PARTITION in the sim)?")
 
     def _reset_cubes(self):
         """Put every cube back in its starting tower (the arm's reset_cubes: a teleport in the sim), whether or not it was moved."""
@@ -208,7 +208,7 @@ class Experiment:
         user for a word from the paper vocabulary (the goal), or `r` to put the cubes back in their starting towers (the
         board too) and ask again. The cubes are not reset otherwise: the board assumes the starting towers.
         Returns the word, or None if the user pressed Esc."""
-        print("[start] starting the experiment: the sim must be running (gr_blocks.launch.py)", flush=True)
+        print("[start] starting the experiment: gr_blocks.launch.py must be running", flush=True)
         self._with_retry("adding the table and the riser to MoveIt", self._add_table)
         self._with_retry("moving the arm to observe", self._go_observe)
         # where _return_to_observe goes back to, in a straight line
@@ -430,6 +430,10 @@ class Experiment:
             self._arm.move_ik(ee + retreat, target=dest + retreat, pointing=True, straight=True, duration=RETREAT_DURATION).wait()
             self._return_to_observe()
         except RuntimeError:
+            try:
+                self._arm.recover()  # e.g. a protective stop on the real arm (nothing to do in the sim)
+            except RuntimeError as error:
+                print(f"could not clear the robot's fault: {error}")
             try:
                 if self._arm.held:  # a failed move must not leave a cube held: it would block every later move
                     self._arm.release(self._arm.held, OPEN_MM, GRIPPER_OPEN_FRACTION * TARGET_DURATION)
