@@ -34,6 +34,9 @@ from launch.substitutions import Command, FindExecutable
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
+from gr_blocks_ros.geometry import Geometry, towers
+from gr_blocks_ros.world import write_world
+
 MOVEIT_PKG = "kinova_gen3_7dof_robotiq_2f_85_moveit_config"  # kinematics / OMPL / RViz layout only
 SRDF = "config/2f140/gen3_2f140.srdf"
 
@@ -60,7 +63,6 @@ def home_positions_file():
 
 
 PHYSICS_ENGINE = {"dart": "", "bullet": " --physics-engine gz-physics-bullet-featherstone-plugin"}  # dart: no argument (Gazebo's default)
-LETTERS = "ABEFHLMORSTW"  # the cubes: models block_<letter> in the world
 ATTACH_PARENT = "bracelet_link"  # real link that carries the gripper body (the gripper base is lumped into it)
 
 # Run after the robot is spawned: the DetachableJoint plugins start attached, so detach every cube (the arm has not moved yet,
@@ -101,7 +103,7 @@ def start_gripper_open(urdf):
     return urdf
 
 
-def add_weld_plugins(urdf):
+def add_weld_plugins(urdf, letters):
     """One Gazebo DetachableJoint per cube: an empty message on /gr_blocks/attach/<letter> welds the cube to the gripper at
     its current relative pose, one on /gr_blocks/detach/<letter> releases it. The cube models must exist in the world
     already when the robot is spawned."""
@@ -110,7 +112,7 @@ def add_weld_plugins(urdf):
         f"<parent_link>{ATTACH_PARENT}</parent_link><child_model>block_{letter}</child_model><child_link>link</child_link>"
         f"<attach_topic>/gr_blocks/attach/{letter}</attach_topic><detach_topic>/gr_blocks/detach/{letter}</detach_topic>"
         "<suppress_child_warning>true</suppress_child_warning></plugin></gazebo>\n"
-        for letter in LETTERS
+        for letter in letters
     )
     i = urdf.rindex("</robot>")
     return urdf[:i] + plugins + urdf[i:]
@@ -221,9 +223,11 @@ def launch_setup(context):
         raise RuntimeError(f"gr_blocks.json mode {cfg.get('mode')!r}: expected 'sim' or 'real'")
     controllers_file = controllers_with_gain(controllers_file, cfg["position_gain"])
     gui, camera = cfg["gui"], cfg["camera"]
-    world = cfg["world"]
-    if not os.path.isabs(world):
-        world = os.path.join(share, "worlds", world)
+    # the world: generated from the json (the table, the riser, the sim's starting towers; geometry.py, world.py)
+    geometry, sim_towers = Geometry(cfg), towers(cfg, "sim")
+    letters = "".join(tower for _, tower in sim_towers)
+    world = write_world(geometry, sim_towers, os.path.join(share, "worlds", "textures"),
+                        os.path.join(tempfile.gettempdir(), "gr_blocks_ros_world.sdf"))
 
     robot_description = Command(
         [
@@ -237,7 +241,7 @@ def launch_setup(context):
     ).perform(context)
     robot_description = start_gripper_open(robot_description)
     if cfg["weld"]:
-        robot_description = add_weld_plugins(robot_description)
+        robot_description = add_weld_plugins(robot_description, letters)
 
     robot_state_publisher = Node(
         package="robot_state_publisher",
@@ -257,8 +261,8 @@ def launch_setup(context):
         package="ros_gz_sim",
         executable="create",
         output="screen",
-        # base on the 5.8 cm riser (model `ramp` in blocks_world_long.sdf) on the table top (z = 0.30): 0.30 + 0.058
-        arguments=["-string", robot_description, "-name", "gen3", "-x", "0.0", "-y", "0.0", "-z", "0.358"],
+        # the base on the riser (model `ramp`) on the table top (z = 0.30): 0.30 + ramp_height
+        arguments=["-string", robot_description, "-name", "gen3", "-x", "0.0", "-y", "0.0", "-z", f"{geometry.base_z_world:.4f}"],
     )
     clock_bridge = Node(
         package="ros_gz_bridge",
@@ -298,7 +302,7 @@ def launch_setup(context):
     if camera:
         actions.append(camera_bridge)
     if cfg["weld"]:
-        detach_all = ExecuteProcess(cmd=["python3", "-c", DETACH_ALL.replace("{letters}", LETTERS).replace("{{", "{").replace("}}", "}")], output="screen")
+        detach_all = ExecuteProcess(cmd=["python3", "-c", DETACH_ALL.replace("{letters}", letters).replace("{{", "{").replace("}}", "}")], output="screen")
         actions.append(RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[detach_all])))
     if cfg["moveit"]:
         actions += moveit_actions(cfg["rviz"], build_moveit_config(camera), sim_time=True)

@@ -15,7 +15,6 @@ setup(
         ("share/" + package_name + "/config", glob("config/*.json") + glob("config/*.yaml")),
         ("share/" + package_name + "/data", glob("../data/*.json")),
         ("share/" + package_name + "/data/cached_plans", glob("../data/cached_plans/*.json")),
-        ("share/" + package_name + "/worlds", glob("worlds/*.sdf")),
         ("share/" + package_name + "/worlds/textures", glob("worlds/textures/*.png")),
     ],
     install_requires=["setuptools"],

@@ -537,8 +537,10 @@ def make_arm(cfg):
     The subclass is imported here, so the real arm never needs the Gazebo Python modules."""
     mode = cfg.get("mode")
     if mode == "sim":
+        from gr_blocks_ros.geometry import Geometry, towers
         from gr_blocks_ros.sim_gr_arm import SimGrArm
-        return SimGrArm()
+        letters = "".join(letters for _, letters in towers(cfg, "sim"))  # the cubes of the generated world
+        return SimGrArm(letters, Geometry(cfg).base_z_world)
     if mode == "real":
         from gr_blocks_ros.real_gr_arm import RealGrArm
         return RealGrArm(fake=cfg["use_fake_hardware"])

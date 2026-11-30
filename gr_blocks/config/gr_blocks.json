@@ -23,32 +23,29 @@
   "use_internal_bus_gripper_comm": true,
   "_use_internal_bus_gripper_comm": "(real) true | false  (true: the gripper is plugged into the arm's wrist; false: a USB-serial adapter on this computer)",
 
-  "towers": {"3": "WG", "4": "UY"},
-  "_towers": "(real) the starting towers: column (0-8, left to right as the robot sees it) -> letters bottom to top. Empty {} = the sim's three towers (RETH, OMSL, ABWF in columns 3, 4, 5)",
+  "towers": {"sim": {"2": "RETH", "3": "OMSL", "4": "ABWF"}, "real": {"3": "WG", "4": "UY"}},
+  "_towers": "the starting towers per mode: column (0 .. columns-1, left to right as the robot sees it) -> letters bottom to top. sim: the cubes of the generated world (letters with a texture in worlds/textures); real: the cubes at hand, built by hand at r",
 
   "free_play": true,
-  "_free_play": "(real) true | false  (true: no word, no score, only the moves you type; for the cubes at hand. false: pick a word of the paper)",
+  "_free_play": "true | false  (true: no word, no score, only the moves you type. false: pick a word of the paper; it assumes the sim's towers RETH, OMSL, ABWF)",
 
   "ramp_height": 0.080,
-  "_ramp_height": "(real) m, the riser under the robot base: the table top is this far below the bottom of the base (base_link). The sim's is 0.058 (its world)",
+  "_ramp_height": "m, the riser under the robot base: the table top is this far below the bottom of the base (base_link). Real arm: 80 mm; the sim's world is generated with it",
 
   "columns": 7,
-  "_columns": "(real) number of columns, 0.09 m apart and centred on the base (y = 0.09 * ((columns - 1) / 2 - c)): 7 -> column 3 straight ahead, 0 at y = +0.27 (left) .. 6 at y = -0.27. The sim has 9",
+  "_columns": "number of columns, 0.09 m apart, centred on columns_y (y = columns_y + 0.09 * ((columns - 1) / 2 - c)): 7 -> column 3 in the middle",
 
   "columns_y": -0.060,
-  "_columns_y": "(real) m, y of the middle column in base_link (+ = the robot's left). -0.060: the base is 6 cm left of the table's centre line (calibration 2026-11-30)",
+  "_columns_y": "m, y of the middle column in base_link (+ = the robot's left). -0.060: the base is 6 cm left of the table's centre line (calibration 2026-11-30)",
 
-  "table_size": [1.25, 0.60],
-  "_table_size": "(real) m, the table top in x (forward) and y for the MoveIt table box. The table is 1.20 x 0.60 with the base 4 cm in from its back edge; x is 5 cm longer to cover both readings of that (base centre or base edge 4 cm in)",
+  "table_size": [1.20, 0.60],
+  "_table_size": "m, the table top in x (forward) and y: the real table, 1.20 x 0.60. The MoveIt table box and the sim's table",
 
-  "table_center": [0.535, -0.060],
-  "_table_center": "(real) m, centre of the table top in base_link (x, y): x from -0.09 to 1.16, y from -0.36 to +0.24 (the table centred on the columns, 6 cm right of the base)",
+  "table_center": [0.514, -0.060],
+  "_table_center": "m, centre of the table top in base_link (x, y): x from -0.086 (the base's back edge, 46 mm radius, 4 cm in from the table's edge) to 1.114, y from -0.36 to +0.24",
 
   "gui": true,
   "_gui": "(sim) true | false  (false = Gazebo server only, no window)",
-
-  "world": "blocks_world_long.sdf",
-  "_world": "(sim) blocks_world_long.sdf (table to x = 1.25 m, 3 towers at x = 0.85) | blocks_world.sdf | blocks_world_tjoin.sdf | absolute path to an .sdf",
 
   "view": "1.213 -0.435 0.962 0 0.744 2.531",
   "_view": "(sim) start camera of the Gazebo window: 'x y z roll pitch yaw' (m, rad); read the current one with: gz topic -e -n 1 -t /gui/camera/pose",

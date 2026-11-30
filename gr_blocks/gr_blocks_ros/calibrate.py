@@ -1,7 +1,7 @@
 """Manual calibration of the cube cells: python3 -m gr_blocks_ros.calibrate [--json PATH]   (gr_blocks.launch.py running)
 
 Asks for a cell "COLUMN ROW" (0 0 = the table cell at the far left). The arm reaches it the way the experiment reaches a
-cube there (same approach, tilted for rows <= TILT_MAX_ROW, gripper open), then takes jog commands:
+cube there (same approach, tilted for low cells, Experiment._tilted, gripper open), then takes jog commands:
 x+ x- y+ y- z+ z-  move the end effector JOG_MM along that base_link axis (keeping its orientation); with a number
                    after it (x- 15) that many mm instead, JOG_MIN_MM to JOG_MAX_MM,
 done               record the cell's offset, back out along the approach and return to observe.
@@ -95,7 +95,7 @@ def parse_jog(line):
 def calibrate_cell(e, column, row):
     """Reach the cell, jog until done; returns the offset (m, base_link). Raises RuntimeError if a move fails."""
     cube = np.array(e._positions[column][row])
-    approach = e._approach(diagonal=row <= ex.TILT_MAX_ROW)
+    approach = e._approach(diagonal=e._tilted(column, row))
     aim = e._grip_offset(approach)
     position = e._reach(cube, approach)
     offset = np.zeros(3)

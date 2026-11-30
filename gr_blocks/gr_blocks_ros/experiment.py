@@ -1,8 +1,9 @@
 """Experiment: a test game for the arm that unstacks and restacks cubes. No real purpose except testing things.
 
-The cube stacks are stored in a 9 x 9 matrix (the db): db[column][row].
-  column 0..8, counted from the left (the three towers start at columns 3, 4, 5; 0-2 and 6-8 are free spots).
+The cube stacks are stored in a columns x 9 matrix (the db): db[column][row].
+  column 0..columns-1, counted from the left as the robot sees the table ("columns" in gr_blocks.json: 7).
   row    0..8, counted upwards from the table (row 0 is the cube on the table).
+Where the cells and the table are: geometry.py, from gr_blocks.json (the same for the sim and the real arm).
 A cell holds the cube there (None = empty).
 """
 
@@ -19,27 +20,11 @@ import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 
+from gr_blocks_ros.geometry import CUBE_SIZE, FIRST_CUBE_Z, ROW_SPACING, ROWS, Geometry, towers as config_towers
 from gr_blocks_ros.gr_arm import make_arm
 
-COLUMNS = 9
-ROWS = 9
-
-# Where the cubes are, in base_link (m). From worlds/blocks_world_long.sdf: the towers stand at x = 0.85, columns 0.09 m apart
-# (column 3 at y = +0.09, 4 at y = 0, 5 at y = -0.09, so column c is at y = 0.09 * (4 - c)): a 4.5 cm gap between columns. The base stands on a
-# RAMP_HEIGHT riser, so the table top is z = TABLE_Z (-0.058) in base_link; a cube is 0.045 m high and the cubes of a tower
-# are 0.0455 m apart (0.0005 m gap), the first centre FIRST_CUBE_Z = 0.023 above the table top.
-RAMP_HEIGHT = 0.058  # m, the riser plate under the robot base (worlds/blocks_world_long.sdf model `ramp`); the real arm's is
-                     # "ramp_height" in gr_blocks.json (Experiment ramp_height): TABLE_Z, TABLE_CENTER and RAMP_SIZE are the sim's
-TABLE_Z = -RAMP_HEIGHT  # m, the table top in base_link
-TOWER_X = 0.85  # was 1.0: at x >= 0.9 columns 0 and 8 (y = +-0.48) are out of reach at rows 0-1 (IK, 15 deg approach)
-COLUMN_SPACING = 0.09  # m, cube 0.045 + gap 0.045
-FIRST_CUBE_Z = 0.023  # m, above the table top
-ROW_SPACING = 0.0455
-CUBE_SIZE = 0.045
+# The geometry (cells, table, riser) is geometry.Geometry, from gr_blocks.json; the starting towers are its "towers" per mode.
 TCP_OFFSET = 0.177  # m, from end_effector_link along its approach axis to the finger pads (URDF)
-
-# The three towers at the start, bottom to top, by column (worlds/blocks_world_long.sdf); each letter is the model block_<letter>.
-TOWERS = ((3, "RETH"), (4, "OMSL"), (5, "ABWF"))
 
 OPEN_MM = 70.0  # gripper opening (contact-surface gap) while going to a target
 TARGET_DURATION = 4.0  # s, the arm's move from observe to a target
@@ -66,23 +51,19 @@ RETREAT_DURATION = 1.5  # s
 # 15 deg, not 45: at 45 deg the end effector sits ~5 cm further out and most cells are out of reach (no IK); at 15 deg every
 # cell is reachable with the table in the scene (lowest pad corner ~8 mm above the table at row 0).
 DIAGONAL_PITCH = np.radians(15.0)
-# Rows up to TILT_MAX_ROW get the tilted approach. Row 1 too: a level grasp there (end effector 7 cm above the table) has no IK
-# solution in the arm's usual configuration, so MoveIt answers with another one 3-4.6 rad away and the arm swings ("4 3" after
-# "4 5", "4 5"); tilted, the same moves stay within 0.56 rad.
-TILT_MAX_ROW = 1
+# Cells whose centre is at most TILT_MAX_Z high (base_link) get the tilted approach: a level grasp that low (end effector
+# within ~5 cm of the base's bottom) has no IK solution in the arm's usual configuration, so MoveIt answers with another one
+# 3-4.6 rad away and the arm swings ("4 3" after "4 5", "4 5", 58 mm riser), or ends far off and nothing can follow ("2 3",
+# row 2 at z = 0.034 with the 80 mm riser). By height, not row: the riser sets how high a row is. 0.045 lies between the
+# rows that work level (0.056 and up) and those that do not (0.034 and below); with the 80 mm riser rows 0-2 are tilted.
+TILT_MAX_Z = 0.045  # m
 # A tilted grasp holds the cube this far above its centre (z): at the cube width (45 mm, the real fingers stop on the cube) the
 # pads' lower corners reach below the cube's bottom and, at row 0, 0.5 mm into the table as the cube is set down ("3 0").
 # The aim (and the straight lines) then go through this raised point instead of the cube centre: the gripper keeps its pitch.
 TILT_GRASP_RAISE = 0.006  # m
 
-# The table and the riser for MoveIt (worlds/blocks_world_long.sdf: table centre (0.5, 0, 0.15) in the world, 1.5 x 1.0 x 0.3 m;
-# base_link is at world z = 0.30 + RAMP_HEIGHT, so the table top is z = TABLE_Z in base_link). The riser (RAMP_SIZE, centred
-# under the base) carries the base: the base_link mesh bottom is exactly at z = 0, so the MoveIt riser box is TABLE_GAP lower,
-# or the robot would start in collision. With them, IK, joint plans and straight lines all avoid the table and the riser.
-TABLE_CENTER = (0.5, 0.0, TABLE_Z - 0.15)
-TABLE_SIZE = (1.5, 1.0, 0.3)
-TABLE_GAP = 0.002  # m
-RAMP_SIZE = (0.20, 0.20, RAMP_HEIGHT)  # m, assumed footprint (the real riser's size is not recorded)
+# The table and the riser go into MoveIt as boxes (geometry.Geometry table_box, ramp_box): with them, IK, joint plans and
+# straight lines all avoid the table and the riser.
 
 # Score: each pick and place is one move. A word built in its minimal number of moves (from the starting towers) scores
 # MAX_SCORE; every move beyond the minimum takes one point off, down to 0:  score = max(0, MAX_SCORE - max(0, moves - minimum)).
@@ -146,27 +127,20 @@ def load_config():
 
 
 class Experiment:
-    def __init__(self, arm, towers=TOWERS, free_play=False, ramp_height=RAMP_HEIGHT, columns=COLUMNS,
-                 table_size=TABLE_SIZE[:2], table_center=TABLE_CENTER[:2], columns_y=0.0):
+    def __init__(self, arm, geometry, towers, free_play=False):
         """arm: the GrArm that plays (make_arm builds the one for the mode in gr_blocks.json).
-        towers: the starting towers, ((column, letters bottom to top), ...); the sim's must be TOWERS (its world's cubes).
-        free_play: no word and no score, only the moves the user types (e.g. the real arm with a few cubes).
-        ramp_height: m, the riser under the base: the table top is that far below base_link (cube heights, MoveIt boxes).
-        columns: how many columns, COLUMN_SPACING apart and centred on y = columns_y (m, base_link; 0 = straight ahead).
-        table_size, table_center: (x, y) of the table top in base_link (m), for the MoveIt table box."""
-        self._columns = columns
-        self._table_size = (table_size[0], table_size[1], TABLE_SIZE[2])
-        self._table_center_xy = tuple(table_center)
+        geometry: geometry.Geometry (cells, table, riser).
+        towers: the starting towers, ((column, letters bottom to top), ...); the sim's are the cubes of its generated world.
+        free_play: no word and no score, only the moves the user types (e.g. the real arm with a few cubes)."""
+        self._geometry = geometry
+        self._columns = geometry.columns
+        self._table_z = geometry.table_z  # the table top in base_link
         self._towers = towers
         self._free_play = free_play
-        self._ramp_height = ramp_height
-        self._table_z = -ramp_height  # the table top in base_link (TABLE_Z in the sim)
         self._db = None  # db[column][row], see _reset_board
         self._reset_board()
         # positions[column][row] = (x, y, z) of the centre of a cube at that cell, in base_link (not joint angles)
-        # column c at y = columns_y + COLUMN_SPACING * ((columns - 1) / 2 - c): 9 columns -> 4 - c (the sim's), 7 -> 3 - c
-        self._positions = [[(TOWER_X, columns_y + COLUMN_SPACING * ((columns - 1) / 2 - column), self._table_z + FIRST_CUBE_Z + ROW_SPACING * row)
-                            for row in range(ROWS)] for column in range(columns)]
+        self._positions = [[geometry.cell(column, row) for row in range(ROWS)] for column in range(self._columns)]
         self._observe_pose = None  # (position, quaternion) of end_effector_link at observe, recorded in start()
         self._vocabulary = load_vocabulary()
         self._word = None  # chosen in start()
@@ -174,12 +148,10 @@ class Experiment:
         self._arm = arm
 
     def _add_table(self):
-        """Put the table and the riser under the base into MoveIt's planning scene as collision boxes (see TABLE_CENTER),
+        """Put the table and the riser under the base into MoveIt's planning scene as collision boxes (geometry.Geometry),
         so no move goes through them."""
-        table_center = (*self._table_center_xy, self._table_z - self._table_size[2] / 2)
-        ramp_size = (RAMP_SIZE[0], RAMP_SIZE[1], self._ramp_height)
-        self._arm.add_collision_boxes([("table", self._table_size, table_center),
-                                       ("ramp", ramp_size, (0.0, 0.0, -self._ramp_height / 2 - TABLE_GAP))])
+        (table_size, table_center), (ramp_size, ramp_center) = self._geometry.table_box(), self._geometry.ramp_box()
+        self._arm.add_collision_boxes([("table", table_size, table_center), ("ramp", ramp_size, ramp_center)])
 
     def _go_observe(self):
         """Every move starts and ends here: the arm at the `observe` pose (config/poses.json), the gripper open to OPEN_MM.
@@ -200,9 +172,8 @@ class Experiment:
                 raise TimeoutError(f"{name} did not finish within {timeout:.0f} s")
 
     def _reset_board(self):
-        """The db as the starting towers (TOWERS: those of worlds/blocks_world_long.sdf), bottom to top. Columns count from the
-        left as the robot sees the table (the robot faces +x, so its left is +y): column 3 is the tower at y = +0.09, 4 at
-        y = 0, 5 at y = -0.09."""
+        """The db as the starting towers ("towers" in gr_blocks.json for the mode), bottom to top. Columns count from the
+        left as the robot sees the table (the robot faces +x, so its left is +y)."""
         self._db = [[None] * ROWS for _ in range(self._columns)]
         for column, tower in self._towers:
             for row, letter in enumerate(tower):
@@ -304,6 +275,10 @@ class Experiment:
         """Number of cubes in a column."""
         return sum(cube is not None for cube in self._db[column])
 
+    def _tilted(self, column, row):
+        """True if a cube at (column, row) is reached with the tilted approach: its centre at most TILT_MAX_Z high."""
+        return self._positions[column][row][2] <= TILT_MAX_Z
+
     @staticmethod
     def _approach(diagonal):
         """Unit approach direction (the gripper's +z) in base_link: +x (horizontal), or +x tilted DIAGONAL_PITCH down.
@@ -348,7 +323,7 @@ class Experiment:
         return position
 
     def _top_z(self, column, skip_top=False):
-        """z of the top of `column`'s stack (TABLE_Z when it is empty); skip_top: without its top cube (the one held)."""
+        """z of the top of `column`'s stack (the table top when it is empty); skip_top: without its top cube (the one held)."""
         height = self._height(column) - (1 if skip_top else 0)
         if height <= 0:
             return self._table_z
@@ -428,7 +403,7 @@ class Experiment:
         approach and goes back to observe in a straight end-effector line (_return_to_observe, not a joint move).
 
         The approach is horizontal (+x), or diagonal (DIAGONAL_PITCH down) for the whole move when the pick or the place is on
-        the table or just above it (row <= TILT_MAX_ROW): the reach and the place then come down a diagonal from higher up, so
+        the table or just above it (_tilted): the reach and the place then come down a diagonal from higher up, so
         the links stay off the table.
 
         The gripper opens on the way to the cube (see _reach) and stays open (OPEN_MM): the move ends at observe with the arm
@@ -443,7 +418,7 @@ class Experiment:
             pick_row = self._height(src_column) - 1
             letter = self._db[src_column][pick_row]
             cube = np.array(self._positions[src_column][self._height(src_column) - 1])
-            approach = self._approach(diagonal=min(pick_row, place_row) <= TILT_MAX_ROW)
+            approach = self._approach(diagonal=self._tilted(src_column, pick_row) or self._tilted(dest_column, place_row))
             position = self._reach(cube, approach)
             self._arm.grasp(letter)  # close on the cube: it now keeps its place relative to the gripper
             # the destination: the held cube goes where the cell centre `dest` is, so the end effector is where it was relative to the
@@ -490,14 +465,8 @@ class Experiment:
 
 
 def make_experiment(cfg):
-    """The Experiment for gr_blocks.json `cfg`: in real mode with its "towers", "free_play", "ramp_height", "columns",
-    "columns_y", "table_size" and "table_center"; the sim's are its world's (TOWERS, RAMP_HEIGHT, COLUMNS, TABLE_SIZE, TABLE_CENTER)."""
-    if cfg.get("mode") == "real":
-        towers = tuple((int(column), letters) for column, letters in cfg.get("towers", {}).items()) or TOWERS
-        return Experiment(make_arm(cfg), towers, cfg.get("free_play", False), cfg.get("ramp_height", RAMP_HEIGHT),
-                          cfg.get("columns", COLUMNS), cfg.get("table_size", TABLE_SIZE[:2]),
-                          cfg.get("table_center", TABLE_CENTER[:2]), cfg.get("columns_y", 0.0))
-    return Experiment(make_arm(cfg))
+    """The Experiment for gr_blocks.json `cfg`: its geometry, the starting towers of its mode and "free_play"."""
+    return Experiment(make_arm(cfg), Geometry(cfg), config_towers(cfg, cfg["mode"]), cfg.get("free_play", False))
 
 
 def main():

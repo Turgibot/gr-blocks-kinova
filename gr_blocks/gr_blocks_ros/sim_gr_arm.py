@@ -13,9 +13,7 @@ from gz.transport13 import Node as GzNode
 from gr_blocks_ros.gr_arm import GrArm, MoveHandle
 from gr_blocks_ros.gripper import MODEL_TABLE
 
-LETTERS = "ABEFHLMORSTW"  # the cubes: models block_<letter> in the world, each with a DetachableJoint (gr_blocks.launch.py)
 WORLD = "blocks_world"  # Gazebo world name
-BASE_Z = 0.358  # m, height of base_link in the Gazebo world: table top 0.30 + the 5.8 cm riser (gr_blocks.launch.py spawn z)
 CLOSE_MM = 52.0  # gripper opening when closed on a cube (the weld holds the cube, not the fingers)
 CLOSE_DURATION = 1.0  # s, closing the gripper on the cube
 
@@ -23,11 +21,14 @@ CLOSE_DURATION = 1.0  # s, closing the gripper on the cube
 class SimGrArm(GrArm):
     GRIPPER_TABLE = MODEL_TABLE  # Gazebo's finger_joint is the URDF joint itself
 
-    def __init__(self, **kwargs):
+    def __init__(self, letters, base_z, **kwargs):
+        """letters: the cubes (models block_<letter> of the generated world, each with a DetachableJoint, gr_blocks.launch.py).
+        base_z: m, height of base_link in the Gazebo world (geometry.Geometry base_z_world, where the launch spawns it)."""
         super().__init__(**kwargs)
+        self._base_z = base_z
         self._gz = GzNode()  # the attach / detach topics of the cubes' DetachableJoint plugins
-        self._attach_pub = {letter: self._gz.advertise(f"/gr_blocks/attach/{letter}", Empty) for letter in LETTERS}
-        self._detach_pub = {letter: self._gz.advertise(f"/gr_blocks/detach/{letter}", Empty) for letter in LETTERS}
+        self._attach_pub = {letter: self._gz.advertise(f"/gr_blocks/attach/{letter}", Empty) for letter in letters}
+        self._detach_pub = {letter: self._gz.advertise(f"/gr_blocks/detach/{letter}", Empty) for letter in letters}
 
     # ---- gripper ----
     def move_gripper_angle(self, angle, duration=1.0):
@@ -100,7 +101,7 @@ class SimGrArm(GrArm):
         Needs the sim in the same GZ_PARTITION as this process (the usual exports).
         """
         for letter, (x, y, z) in cubes:
-            request = (f'name: "block_{letter}" position: {{x: {x} y: {y} z: {z + BASE_Z}}} '
+            request = (f'name: "block_{letter}" position: {{x: {x} y: {y} z: {z + self._base_z}}} '
                        'orientation: {x: 0 y: 0 z: 0 w: 1}')
             try:
                 result = subprocess.run(
