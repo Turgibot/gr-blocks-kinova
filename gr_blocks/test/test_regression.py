@@ -52,9 +52,10 @@ def test_boxes(cfg):
             assert all(abs(a - b) < TOL for a, b in zip(u, v))
 
 
-def make_experiment(cfg, mode, arm):
-    from gr_blocks_ros import experiment as ex
-    e = ex.Experiment(arm, Geometry(cfg), towers(cfg, mode), free_play=True)
+def make_experiment(cfg, mode, arm, moveit_cubes=False):
+    """The base Experiment on the mode's towers, without the cubes in MoveIt (the old code had none)."""
+    from gr_blocks_ros.experiment_base import Experiment
+    e = Experiment(dict(cfg, mode=mode, moveit_cubes=moveit_cubes), arm)
     e._observe_pose = arm.ee_pose()
     return e
 
@@ -72,6 +73,7 @@ def test_plays(cfg, mode):
         arm.calls = []
         play(e, trace["move"])
         assert close(arm.calls, trace["calls"]), f"{mode} move {i} {trace['move']}"
+    assert e.board.grid() == BASE["plays"][mode]["final"]
     for err in BASE["plays"][mode]["errors"]:
         with pytest.raises(ValueError, match=err["error"]):
             play(e, err["move"])
@@ -97,3 +99,27 @@ def test_world(cfg, tmp_path):
     for (_, a), (_, b) in zip(new_cubes, old_cubes):
         assert a[:3] == b[:3] and a[3:] == [0, 0, 0] and b[3:] == [0, 0, 0]
     assert all(t.startswith(os.path.join(HERE, "..", "worlds", "textures")) for faces in textures.values() for t in faces.values())
+
+
+@pytest.mark.parametrize("mode", ["sim", "real"])
+def test_plays_with_moveit_cubes(cfg, mode):
+    """With the cubes in MoveIt the motion is the same; only the lift off and the set down are not collision-checked
+    (collision False), the held cube is attached after the grasp and back in the world after the release."""
+    arm = FakeArm()
+    e = make_experiment(cfg, mode, arm, moveit_cubes=True)
+    for i, trace in enumerate(BASE["plays"][mode]["moves"]):
+        arm.calls = []
+        play(e, trace["move"])
+        names = [c[0] for c in arm.calls]
+        assert names[names.index("grasp") + 1] == "attach" and names[names.index("release") + 1] == "detach"
+        motion = [c for c in arm.calls if c[0] not in ("attach", "detach")]
+        unchecked = [j for j, c in enumerate(motion) if c[0] == "ik" and c[1]["collision"] is False]
+        lift = names.index("grasp") + 1  # in motion (attach removed): the first move after the grasp
+        lower = [c[0] for c in motion].index("release") - 1
+        assert unchecked == [lift, lower], f"{mode} move {i}"
+        for j in unchecked:
+            motion[j][1]["collision"] = None
+        assert close(motion, trace["calls"]), f"{mode} move {i} {trace['move']}"
+        detach = arm.calls[names.index("detach")][1]
+        cube = arm.calls[names.index("grasp")][1]["cube"]
+        assert detach["name"] == f"cube_{cube}" and close(detach["center"], list(e.board.poses[cube][:3]))

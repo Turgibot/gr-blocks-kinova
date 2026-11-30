@@ -97,6 +97,7 @@ def test_int_and_float_interchangeable_and_null_accepts_anything():
 
 def test_doc_strings():
     assert C.merge(PARENT, {"_ramp_height": "taller riser"})["_ramp_height"] == "taller riser"
+    assert C.merge(PARENT, {"_comment": "a note"})["_comment"] == "a note"
     with pytest.raises(C.ConfigError, match="doc string"):
         C.merge(PARENT, {"_nothing": "x"})
 

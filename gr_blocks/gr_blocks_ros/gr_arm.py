@@ -19,8 +19,9 @@ from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import Pose
 from control_msgs.action import FollowJointTrajectory, ParallelGripperCommand
 from moveit_msgs.action import MoveGroup
-from moveit_msgs.msg import CollisionObject, Constraints, JointConstraint, MoveItErrorCodes, PlanningScene
-from moveit_msgs.srv import ApplyPlanningScene, GetCartesianPath, GetPositionIK
+from moveit_msgs.msg import AttachedCollisionObject, CollisionObject, Constraints, JointConstraint, MoveItErrorCodes, PlanningScene
+from moveit_msgs.msg import PlanningSceneComponents
+from moveit_msgs.srv import ApplyPlanningScene, GetCartesianPath, GetPlanningScene, GetPositionIK
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -255,7 +256,7 @@ class GrArm(Node, ABC):
     # ---- the cubes and the robot ----
     @abstractmethod
     def reset_cubes(self, cubes):
-        """Put every cube back where it starts. cubes: [(cube_id, (x, y, z) of its centre in base_link), ...]. Blocks;
+        """Put every cube back where it starts. cubes: [(cube_id, (x, y, z, yaw) of its centre in base_link), ...]. Blocks;
         raises RuntimeError if it fails."""
 
     @abstractmethod
@@ -274,23 +275,11 @@ class GrArm(Node, ABC):
         return (np.array([t.translation.x, t.translation.y, t.translation.z]),
                 (t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w))
 
-    def add_collision_boxes(self, boxes):
-        """Add boxes to MoveIt's planning scene, so no move goes through them. boxes: [(name, (dx, dy, dz) size,
-        (x, y, z) centre in base_link), ...], axis-aligned. Blocks; raises RuntimeError if MoveIt does not accept them."""
+    def _apply_scene(self, scene, what):
+        """Send a planning-scene diff to MoveIt; blocks; raises RuntimeError if it is not accepted."""
         client = self.create_client(ApplyPlanningScene, "/apply_planning_scene")
         if not client.wait_for_service(timeout_sec=10.0):
             raise RuntimeError("no /apply_planning_scene: is move_group running (moveit true in gr_blocks.json)?")
-        objects = []
-        for name, size, center in boxes:
-            box = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(v) for v in size])
-            pose = Pose()
-            pose.position.x, pose.position.y, pose.position.z = (float(v) for v in center)
-            pose.orientation.w = 1.0
-            obj = CollisionObject(id=name, operation=CollisionObject.ADD, primitives=[box], primitive_poses=[pose])
-            obj.header.frame_id = "base_link"
-            objects.append(obj)
-        scene = PlanningScene(is_diff=True)
-        scene.world.collision_objects = objects
         future = client.call_async(ApplyPlanningScene.Request(scene=scene))  # the node spins in its own thread
         deadline = time.monotonic() + 10.0
         while not future.done():
@@ -298,7 +287,77 @@ class GrArm(Node, ABC):
                 raise RuntimeError("/apply_planning_scene did not answer")
             time.sleep(0.05)
         if not future.result().success:
-            raise RuntimeError(f"MoveIt did not accept the collision objects {[name for name, _, _ in boxes]}")
+            raise RuntimeError(f"MoveIt did not accept {what}")
+
+    @staticmethod
+    def _box_object(name, size, center, yaw=0.0):
+        box = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(v) for v in size])
+        pose = Pose()
+        pose.position.x, pose.position.y, pose.position.z = (float(v) for v in center)
+        pose.orientation.z, pose.orientation.w = float(np.sin(yaw / 2)), float(np.cos(yaw / 2))  # about z
+        obj = CollisionObject(id=name, operation=CollisionObject.ADD, primitives=[box], primitive_poses=[pose])
+        obj.header.frame_id = "base_link"
+        return obj
+
+    def add_collision_boxes(self, boxes):
+        """Add boxes to MoveIt's planning scene, so no move goes through them (a box with the same name is replaced).
+        boxes: [(name, (dx, dy, dz) size, (x, y, z) centre in base_link[, yaw about z in rad]), ...]. Blocks; raises
+        RuntimeError if MoveIt does not accept them."""
+        scene = PlanningScene(is_diff=True)
+        scene.world.collision_objects = [self._box_object(*box) for box in boxes]
+        self._apply_scene(scene, f"the collision objects {[box[0] for box in boxes]}")
+
+    def planning_scene_objects(self):
+        """(world object names, attached object names) in MoveIt's planning scene. Blocks."""
+        client = self.create_client(GetPlanningScene, "/get_planning_scene")
+        if not client.wait_for_service(timeout_sec=10.0):
+            raise RuntimeError("no /get_planning_scene: is move_group running?")
+        components = PlanningSceneComponents(
+            components=PlanningSceneComponents.WORLD_OBJECT_NAMES | PlanningSceneComponents.ROBOT_STATE_ATTACHED_OBJECTS)
+        future = client.call_async(GetPlanningScene.Request(components=components))
+        deadline = time.monotonic() + 10.0
+        while not future.done():
+            if time.monotonic() > deadline:
+                raise RuntimeError("/get_planning_scene did not answer")
+            time.sleep(0.05)
+        scene = future.result().scene
+        return ([o.id for o in scene.world.collision_objects],
+                [a.object.id for a in scene.robot_state.attached_collision_objects])
+
+    def remove_collision_objects(self, names):
+        """Remove objects from MoveIt's planning scene (world objects). Blocks."""
+        scene = PlanningScene(is_diff=True)
+        scene.world.collision_objects = [CollisionObject(id=name, operation=CollisionObject.REMOVE) for name in names]
+        for obj in scene.world.collision_objects:
+            obj.header.frame_id = "base_link"
+        self._apply_scene(scene, f"the removal of {list(names)}")
+
+    def attach_box(self, name, size, center, yaw, link, touch_links):
+        """Attach a box to `link` (e.g. a held cube to the gripper): MoveIt then moves it with the arm and checks it
+        against the world; `touch_links` may touch it. The world object `name`, if any, is removed first. Blocks."""
+        scene = PlanningScene(is_diff=True)
+        scene.world.collision_objects = [CollisionObject(id=name, operation=CollisionObject.REMOVE)]
+        scene.world.collision_objects[0].header.frame_id = "base_link"
+        try:
+            self._apply_scene(scene, f"the removal of {name} from the world")
+        except RuntimeError:
+            pass  # it was not in the world
+        scene = PlanningScene(is_diff=True)
+        scene.robot_state.is_diff = True
+        scene.robot_state.attached_collision_objects = [
+            AttachedCollisionObject(link_name=link, object=self._box_object(name, size, center, yaw), touch_links=list(touch_links))]
+        self._apply_scene(scene, f"attaching {name} to {link}")
+
+    def detach_box(self, name, link, size=None, center=None, yaw=0.0):
+        """Detach box `name` from `link`; with `center` (and `size`), put it into the world there as a box. Blocks."""
+        scene = PlanningScene(is_diff=True)
+        scene.robot_state.is_diff = True
+        obj = CollisionObject(id=name, operation=CollisionObject.REMOVE)
+        obj.header.frame_id = "base_link"
+        scene.robot_state.attached_collision_objects = [AttachedCollisionObject(link_name=link, object=obj)]
+        self._apply_scene(scene, f"detaching {name} from {link}")
+        if center is not None:
+            self.add_collision_boxes([(name, size, center, yaw)])
 
     # ---- arm: joint space (FK) ----
     def move_fk(self, angles, duration=3.0, collision=None):
@@ -544,5 +603,7 @@ def make_arm(cfg):
         return SimGrArm(cube_ids(cfg, "sim"), geometry.base_z_world, cube_mm=1000 * geometry.cube_size)  # the generated world's cubes
     if mode == "real":
         from gr_blocks_ros.real_gr_arm import RealGrArm
-        return RealGrArm(fake=cfg["use_fake_hardware"], cube_mm=1000 * float(cfg["cube"]["size"]))
+        from gr_blocks_ros.cube import cubes
+        labels = {i: c.label() for i, c in cubes(cfg, "real").items()}
+        return RealGrArm(fake=cfg["use_fake_hardware"], cube_mm=1000 * float(cfg["cube"]["size"]), labels=labels)
     raise ValueError(f"unknown mode {mode!r} in gr_blocks.json (expected 'sim' or 'real')")

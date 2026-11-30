@@ -1,13 +1,16 @@
-"""Manual calibration of the cube cells: python3 -m gr_blocks_ros.calibrate [--json PATH]   (gr_blocks.launch.py running)
+"""Manual calibration of the cube cells (gr_blocks.launch.py running):
+
+    python3 -m gr_blocks_ros.calibrate [--config RESOLVED.json] [--experiment DIR] [--json PATH] [key=value ...]
 
 Asks for a cell "COLUMN ROW" (0 0 = the table cell at the far left). The arm reaches it the way the experiment reaches a
-cube there (same approach, tilted for low cells, Experiment._tilted, gripper open), then takes jog commands:
+cube there (the base Experiment: same approach, tilted for low cells, gripper open), then takes jog commands:
 x+ x- y+ y- z+ z-  move the end effector JOG_MM along that base_link axis (keeping its orientation); with a number
                    after it (x- 15) that many mm instead, JOG_MIN_MM to JOG_MAX_MM,
 done               record the cell's offset, back out along the approach and return to observe.
-q (or Esc) at the cell prompt prints the results and writes them into gr_blocks.json under "calibration":
+q (or Esc) at the cell prompt prints the results and writes them under "calibration":
 {"COLUMN ROW": {"offset_mm": [dx, dy, dz], "center": [x, y, z]}}, the cube centre (m, base_link) the arm should aim at,
-merged with the cells already there. Nothing in the experiment reads them yet.
+merged with the cells the config has already. They go into --json, else the experiment's experiment.json (made if
+missing), else the installed gr_blocks.json. Nothing in the experiment reads them yet.
 """
 import argparse
 import json
@@ -18,7 +21,8 @@ import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 
-from gr_blocks_ros import experiment as ex
+from gr_blocks_ros import experiment as entry
+from gr_blocks_ros.experiment_base import Experiment, read_line
 
 JOG_MM = 2.0  # default step
 JOG_MIN_MM, JOG_MAX_MM = 1.0, 50.0  # allowed range of a step typed after the axis
@@ -29,11 +33,16 @@ def installed_json():
     return os.path.join(get_package_share_directory("gr_blocks_ros"), "config", "gr_blocks.json")
 
 
-def write_calibration(path, cells):
-    """Merge `cells` into the "calibration" key of the json at `path`, keeping the file's layout (one line per key)."""
+def write_calibration(path, cells, known=None):
+    """Merge `cells` into the "calibration" key of the json at `path` (made if missing), keeping the file's layout (one
+    line per key). known: cells the config had already (e.g. from the parent json), kept unless re-calibrated."""
+    if not os.path.isfile(path):
+        with open(path, "w") as f:
+            f.write("{}\n")
     with open(path) as f:
         text = f.read()
-    merged = dict(json.loads(text).get("calibration", {}))
+    merged = dict(known or {})
+    merged.update(json.loads(text).get("calibration", {}))
     merged.update(cells)
     merged = dict(sorted(merged.items(), key=lambda kv: tuple(int(v) for v in kv[0].split())))
     line = '"calibration": ' + json.dumps(merged)
@@ -42,7 +51,7 @@ def write_calibration(path, cells):
     else:
         end = text.rstrip().rfind("}")
         body = text[:end].rstrip()
-        text = (body + ",\n\n  " + line + ',\n  "_calibration": "cube centres set by hand with gr_blocks_ros.calibrate: '
+        text = (body + (",\n\n  " if json.loads(text) else "\n  ") + line + ',\n  "_calibration": "cube centres set by hand with gr_blocks_ros.calibrate: '
                 '\\"COLUMN ROW\\" -> offset_mm (from the code\'s cell centre, base_link x y z) and center (m)"\n}\n')
     json.loads(text)  # still valid
     with open(path, "w") as f:
@@ -61,18 +70,19 @@ def print_results(cells):
 
 def ask_cell(e):
     """(column, row) or None to quit."""
+    g = e.geometry
     while True:
-        line = ex.read_line("cell (COLUMN ROW, e.g. 0 0) or q to quit> ")
+        line = read_line("cell (COLUMN ROW, e.g. 0 0) or q to quit> ")
         if line is None or line.strip().lower() in ("q", "quit"):
             return None
         parts = line.split()
         try:
             column, row = int(parts[0]), int(parts[1])
-            if len(parts) == 2 and 0 <= column < e._columns and 0 <= row < e._rows:
+            if len(parts) == 2 and 0 <= column < g.columns and 0 <= row < g.rows:
                 return column, row
         except (IndexError, ValueError):
             pass
-        print(f"expected: column 0-{e._columns - 1} and row 0-{e._rows - 1}, e.g. 0 0")
+        print(f"expected: column 0-{g.columns - 1} and row 0-{g.rows - 1}, e.g. 0 0")
 
 
 def parse_jog(line):
@@ -93,14 +103,15 @@ def parse_jog(line):
 
 
 def calibrate_cell(e, column, row):
-    """Reach the cell, jog until done; returns the offset (m, base_link). Raises RuntimeError if a move fails."""
-    cube = np.array(e._positions[column][row])
-    approach = e._approach(diagonal=e._tilted(column, row))
+    """Reach the cell, jog until done; returns (the cell centre, the offset) (m, base_link). Raises RuntimeError if a
+    move fails."""
+    cube = np.array(e.geometry.cell(column, row))
+    approach = e._approach(e._tilted(cube[2]))
     aim = e._grip_offset(approach)
     position = e._reach(cube, approach)
     offset = np.zeros(3)
     while True:
-        line = ex.read_line(f"x+ x- y+ y- z+ z- [mm, default {JOG_MM:.0f}] done> ")
+        line = read_line(f"x+ x- y+ y- z+ z- [mm, default {JOG_MM:.0f}] done> ")
         command = "done" if line is None else line.strip().lower()
         if command == "done":
             break
@@ -115,29 +126,30 @@ def calibrate_cell(e, column, row):
         step = np.zeros(3)
         step[jog[0]] = jog[1]
         try:
-            e._straight(position + offset + step, cube + aim + offset + step, duration=ex.MIN_MOVE_DURATION)
+            e._straight(position + offset + step, cube + aim + offset + step, duration=e.MIN_MOVE_DURATION)
             offset += step
         except RuntimeError as error:
             print(f"jog failed: {error}")
         print(f"offset (mm): x {offset[0] * 1000:+.1f}  y {offset[1] * 1000:+.1f}  z {offset[2] * 1000:+.1f}")
-    retreat = -ex.RETREAT_M * approach  # back out the way the gripper came in, then to observe
-    e._straight(position + offset + retreat, cube + aim + offset + retreat, duration=ex.RETREAT_DURATION)
+    retreat = -e.RETREAT_M * approach  # back out the way the gripper came in, then to observe
+    e._straight(position + offset + retreat, cube + aim + offset + retreat, duration=e.RETREAT_DURATION)
     e._return_to_observe()
     return cube, offset
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--json", default=None, help="the gr_blocks.json to write the results into (default: the installed copy)")
-    args = parser.parse_args()
-    path = args.json or installed_json()
+    parser.add_argument("--json", default=None, help="the json to write the results into (default: the experiment's "
+                        "experiment.json, else the installed gr_blocks.json)")
+    args, rest = parser.parse_known_args()
+    cfg, experiment_dir = entry.load(rest)
+    path = args.json or (os.path.join(experiment_dir, "experiment.json") if experiment_dir else installed_json())
 
     rclpy.init()
-    e = ex.make_experiment(ex.load_config())
+    from gr_blocks_ros.gr_arm import make_arm
+    e = Experiment(cfg, make_arm(cfg), experiment_dir)  # the base class: the cells, not the experiment's game
     try:
-        e._with_retry("adding the table and the riser to MoveIt", e._add_table)
-        e._with_retry("moving the arm to observe", e._go_observe)
-        e._observe_pose = e._with_retry("recording the observe pose", e._arm.ee_pose)
+        e.setup(scene_cubes=False)  # the cubes on the table need not be where the config puts them
     except RuntimeError as error:
         print(f"[start] giving up: {error}")
         return
@@ -161,7 +173,7 @@ def main():
         print(f"cell {key}: offset (mm) {cells[key]['offset_mm']}, centre (m) {cells[key]['center']}")
     print_results(cells)
     if cells:
-        write_calibration(path, cells)
+        write_calibration(path, cells, cfg.get("calibration", {}))
         print(f"written to {path} (\"calibration\")")
 
 

@@ -1,0 +1,3 @@
+{
+  "_free_play": "word_game: true = no word, no score, only the moves you type (the base Experiment); false = pick a word of the paper (it assumes the sim's towers RETH, OMSL, ABWF). Set per run: scripts/run_sim.sh word_game free_play=false"
+}

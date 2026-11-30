@@ -10,7 +10,7 @@ Merge rules (merge()):
   - dicts merge key by key, recursively; lists and scalars replace;
   - a DATA_MAP (a dict whose keys are data, e.g. the columns of "towers.sim") is replaced as a whole;
   - a key the parent does not have is an error (a typo fails loudly), except inside a FREE section ("custom");
-  - "_key" (a doc string) is allowed when "key" is known;
+  - "_key" (a doc string) is allowed when "key" is known, "_comment" anywhere;
   - the type must match the parent's (int and float are interchangeable; a parent null accepts anything).
 """
 import argparse
@@ -69,7 +69,7 @@ def merge(parent, child, path=""):
             result[key] = copy.deepcopy(value)
             continue
         if key.startswith("_"):
-            if key[1:] not in parent and key[1:] not in child:
+            if key != "_comment" and key[1:] not in parent and key[1:] not in child:
                 raise ConfigError(f"{full}: a doc string for an unknown key {key[1:]!r}")
             result[key] = copy.deepcopy(value)
             continue

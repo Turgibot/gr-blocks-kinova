@@ -31,8 +31,8 @@ class FakeArm:
         self._pose = (OBSERVE[0].copy(), OBSERVE[1])
         self.held = None
 
-    def log(self, name, **kwargs):
-        self.calls.append([name, {k: _r(v) for k, v in sorted(kwargs.items())}])
+    def log(self, call, **kwargs):
+        self.calls.append([call, {k: _r(v) for k, v in sorted(kwargs.items())}])
 
     def move_gripper_dist(self, mm, duration=1.0):
         self.log("gripper", mm=mm, duration=duration)
@@ -63,6 +63,20 @@ class FakeArm:
 
     def add_collision_boxes(self, boxes):
         self.log("boxes", boxes=[[b[0], *[_r(x) for x in b[1:]]] for b in boxes])
+
+    def planning_scene_objects(self):
+        return self.scene_world, self.scene_attached
+
+    scene_world, scene_attached = [], []
+
+    def remove_collision_objects(self, names):
+        self.log("remove", names=list(names))
+
+    def attach_box(self, name, size, center, yaw, link, touch_links):
+        self.log("attach", name=name, size=size, center=center, yaw=yaw, link=link)
+
+    def detach_box(self, name, link, size=None, center=None, yaw=0.0):
+        self.log("detach", name=name, size=size, center=center, yaw=yaw, link=link)
 
     def reset_cubes(self, cubes):
         self.log("reset", cubes=[[c[0], _r(c[1])] for c in cubes])

@@ -5,6 +5,7 @@ What differs from the sim: no weld, so the fingers alone hold the cube (close be
 it, then check the gap); one gripper goal per move (the Robotiq's speed is the driver's gripper_max_velocity); the cubes
 are reset by hand; a Kinova fault is cleared through fault_controller.
 """
+import math
 import time
 
 from control_msgs.action import ParallelGripperCommand
@@ -21,13 +22,14 @@ GRIPPER_TIMEOUT = 10.0  # s, longest wait for a gripper move
 class RealGrArm(GrArm):
     GRIPPER_TABLE = DRIVER_TABLE  # commands go to the driver, in its units (gripper.py)
 
-    def __init__(self, fake=False, cube_mm=45.0, **kwargs):
+    def __init__(self, fake=False, cube_mm=45.0, labels=None, **kwargs):
         """fake: the driver runs Kortex's fake hardware ("use_fake_hardware" in gr_blocks.json): the fingers close to the
         commanded gap with nothing in between, so the grasp is not checked, and there are no faults to clear.
-        cube_mm: the cubes' width ("cube.size")."""
+        cube_mm: the cubes' width ("cube.size"). labels: {cube id: the symbol on its front}, for the reset instructions."""
         super().__init__(**kwargs)
         self._fake = bool(fake)
         self._cube_mm = float(cube_mm)
+        self._labels = dict(labels or {})
         self._reset_fault = self.create_client(Trigger, "/fault_controller/reset_fault")
 
     # ---- gripper ----
@@ -94,13 +96,20 @@ class RealGrArm(GrArm):
 
     # ---- the cubes and the robot ----
     def reset_cubes(self, cubes):
-        """By hand: print where each cube goes (towers bottom to top, by their place in base_link) and wait for Enter."""
+        """By hand: print where each cube goes (towers bottom to top, by their place in base_link; a cube's symbol after
+        its id when they differ; its yaw when it is not 0) and wait for Enter."""
         towers = {}
-        for cube_id, (x, y, z) in cubes:
-            towers.setdefault((round(x, 3), round(y, 3)), []).append((z, cube_id))
+        for cube_id, (x, y, z, yaw) in cubes:
+            towers.setdefault((round(x, 3), round(y, 3)), []).append((z, cube_id, yaw))
+
+        def name(cube_id, yaw):
+            label = self._labels.get(cube_id, cube_id)
+            turned = f" turned {math.degrees(yaw):+.0f} deg" if abs(yaw) > 1e-6 else ""
+            return (cube_id if label == cube_id else f"{cube_id} ({label})") + turned
+
         print("Rebuild the starting towers by hand (bottom to top), robot's view, left (+y) to right:")
         for (x, y), stack in sorted(towers.items(), key=lambda item: -item[0][1]):
-            print(f"  x = {x:.3f} m, y = {y:+.3f} m: {' '.join(cube_id for _, cube_id in sorted(stack))}")
+            print(f"  x = {x:.3f} m, y = {y:+.3f} m: {', '.join(name(c, w) for _, c, w in sorted(stack))}")
         try:
             input("Press Enter when the towers stand ... ")
         except EOFError:

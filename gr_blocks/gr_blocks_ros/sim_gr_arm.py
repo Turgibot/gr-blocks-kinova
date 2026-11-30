@@ -3,6 +3,7 @@
 What is Gazebo-specific: the gripper table measured in the sim, a gripper move sent as a stream of waypoints, the grasp
 held by a weld (one DetachableJoint per cube, "weld": true in gr_blocks.json), and cubes reset by teleporting them.
 """
+import math
 import subprocess
 import time
 
@@ -18,7 +19,7 @@ CLOSE_MARGIN_MM = 7.0  # gripper opening when closed on a cube: the cube width +
 CLOSE_DURATION = 1.0  # s, closing the gripper on the cube
 # The sim's finger_joint jams at its 0.7 rad limit: closed that far (or close enough to overshoot to it, 0.66 and 0.68
 # did) it stays at 0.700 under every later open command until an arm move shakes it free, while the gripper handles
-# report success (measured 2026-11-30, see this commit). The start-up's "close" (needed on
+# report success (measured 2026-11-30, see the commit that added MAX_ANGLE). The start-up's "close" (needed on
 # the real arm, folded at Retract) then left the sim's gripper closed for the first moves. Commands are capped here; at
 # 0.6 rad (23 mm) it overshot to 0.655 at most and opened every time. Grasps close to about 0.5 rad.
 MAX_ANGLE = 0.6  # rad
@@ -109,9 +110,9 @@ class SimGrArm(GrArm):
 
         Needs the sim in the same GZ_PARTITION as this process (the usual exports).
         """
-        for cube_id, (x, y, z) in cubes:
+        for cube_id, (x, y, z, yaw) in cubes:
             request = (f'name: "block_{cube_id}" position: {{x: {x} y: {y} z: {z + self._base_z}}} '
-                       'orientation: {x: 0 y: 0 z: 0 w: 1}')
+                       f'orientation: {{x: 0 y: 0 z: {math.sin(yaw / 2)} w: {math.cos(yaw / 2)}}}')
             try:
                 result = subprocess.run(
                     ["gz", "service", "-s", f"/world/{WORLD}/set_pose", "--reqtype", "gz.msgs.Pose",

@@ -1,0 +1,24 @@
+{
+  "_comment": "Only the values this experiment changes; everything else comes from gr_blocks/config/gr_blocks.json (see its _key notes). A key the parent does not have is an error, except inside custom.",
+
+  "table": {"size": [1.0, 0.8]},
+  "arm": {"position": [-0.40, 0.10]},
+  "cube": {"size": 0.040},
+  "layout": {"tower_x": 0.80, "columns": 5, "columns_y": 0.0},
+
+  "cubes": {
+    "one": "1",
+    "two": "2",
+    "star": {"faces": {"all": "★", "+z": "S"}, "color": "gold"},
+    "heart": {"faces": {"all": "♥"}, "color": "#ffd0d0"},
+    "arrow": {"faces": {"-x": "→", "+x": "←"}, "color": "lightblue"}
+  },
+  "towers": {"sim": {"2": ["one", "two"]}, "real": {}},
+  "placed": {"sim": {"star": {"xy": [0.70, -0.25], "yaw": 25},
+                     "heart": {"on": "star"},
+                     "arrow": {"xy": [0.68, 0.22], "yaw": -40}},
+             "real": {}},
+
+  "custom": {"goal": ["on", "one", "two"]},
+  "_custom": "this experiment's own settings (free-form): goal = the fact that ends the run"
+}
