@@ -53,7 +53,7 @@ OBSERVE_FK_DURATION = 2.4  # s, the joint move to observe at start (was 3.0; 25 
 START_ATTEMPTS = 3  # tries per start-up step before the experiment gives up
 OBSERVE_TIMEOUT = 8.0  # s, the move to observe at start (2.4 s move + ~1 s planning); the first action goal after start-up
                        # sometimes gets no answer, and the retry then succeeds: a short limit keeps that wait short
-GRIPPER_START_TIMEOUT = 4.0  # s, each gripper step of the start-up (closing, then opening; ~1 s each)
+GRIPPER_START_TIMEOUT = 8.0  # s, each gripper step of the start-up (closing, then opening): ~4.7 s for a full stroke at the slowest speed
 MIN_MOVE_DURATION = 1.0  # s, shortest straight move
 PLACE_CLEARANCE = 0.02  # m, the held cube arrives this far above its place and is then lowered onto the stack
 PLACE_LOWER_DURATION = 1.0  # s
