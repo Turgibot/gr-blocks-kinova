@@ -34,6 +34,7 @@ from launch.substitutions import Command, FindExecutable
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
+from gr_blocks_ros.cube import cubes as config_cubes
 from gr_blocks_ros.geometry import Geometry, towers
 from gr_blocks_ros.world import write_world
 
@@ -74,21 +75,21 @@ from gz.msgs10.empty_pb2 import Empty
 from gz.msgs10.stringmsg_pb2 import StringMsg
 from gz.transport13 import Node
 node = Node()
-letters = "{letters}"
+cube_ids = {cube_ids}
 state = {{}}
-for letter in letters:
-    node.subscribe(StringMsg, "/model/block_" + letter + "/detachable_joint/state", lambda m, l=letter: state.__setitem__(l, m.data))
-pubs = {{l: node.advertise("/gr_blocks/detach/" + l, Empty) for l in letters}}
+for cube_id in cube_ids:
+    node.subscribe(StringMsg, "/model/block_" + cube_id + "/detachable_joint/state", lambda m, l=cube_id: state.__setitem__(l, m.data))
+pubs = {{l: node.advertise("/gr_blocks/detach/" + l, Empty) for l in cube_ids}}
 time.sleep(1.0)
 deadline = time.time() + 40.0
 while time.time() < deadline:
-    pending = [l for l in letters if state.get(l) != "detached"]
+    pending = [l for l in cube_ids if state.get(l) != "detached"]
     if not pending:
         break
     for l in pending:
         pubs[l].publish(Empty())
     time.sleep(0.5)
-print("detach_all: still attached:", [l for l in letters if state.get(l) != "detached"] or "none", flush=True)
+print("detach_all: still attached:", [l for l in cube_ids if state.get(l) != "detached"] or "none", flush=True)
 """
 
 
@@ -103,16 +104,16 @@ def start_gripper_open(urdf):
     return urdf
 
 
-def add_weld_plugins(urdf, letters):
-    """One Gazebo DetachableJoint per cube: an empty message on /gr_blocks/attach/<letter> welds the cube to the gripper at
-    its current relative pose, one on /gr_blocks/detach/<letter> releases it. The cube models must exist in the world
+def add_weld_plugins(urdf, cube_ids):
+    """One Gazebo DetachableJoint per cube: an empty message on /gr_blocks/attach/<cube_id> welds the cube to the gripper at
+    its current relative pose, one on /gr_blocks/detach/<cube_id> releases it. The cube models must exist in the world
     already when the robot is spawned."""
     plugins = "".join(
         "<gazebo><plugin filename=\"gz-sim-detachable-joint-system\" name=\"gz::sim::systems::DetachableJoint\">"
-        f"<parent_link>{ATTACH_PARENT}</parent_link><child_model>block_{letter}</child_model><child_link>link</child_link>"
-        f"<attach_topic>/gr_blocks/attach/{letter}</attach_topic><detach_topic>/gr_blocks/detach/{letter}</detach_topic>"
+        f"<parent_link>{ATTACH_PARENT}</parent_link><child_model>block_{cube_id}</child_model><child_link>link</child_link>"
+        f"<attach_topic>/gr_blocks/attach/{cube_id}</attach_topic><detach_topic>/gr_blocks/detach/{cube_id}</detach_topic>"
         "<suppress_child_warning>true</suppress_child_warning></plugin></gazebo>\n"
-        for letter in letters
+        for cube_id in cube_ids
     )
     i = urdf.rindex("</robot>")
     return urdf[:i] + plugins + urdf[i:]
@@ -224,9 +225,9 @@ def launch_setup(context):
     controllers_file = controllers_with_gain(controllers_file, cfg["position_gain"])
     gui, camera = cfg["gui"], cfg["camera"]
     # the world: generated from the json (the table, the riser, the sim's starting towers; geometry.py, world.py)
-    geometry, sim_towers = Geometry(cfg), towers(cfg, "sim")
-    letters = "".join(i for _, ids in sim_towers for i in ids)
-    world = write_world(geometry, sim_towers, os.path.join(share, "worlds", "textures"),
+    geometry, sim_towers, cubes = Geometry(cfg), towers(cfg, "sim"), config_cubes(cfg, "sim")
+    cube_ids = list(cubes)
+    world = write_world(geometry, sim_towers, cubes, os.path.join(share, "worlds", "textures"),
                         os.path.join(tempfile.gettempdir(), "gr_blocks_ros_world.sdf"))
 
     robot_description = Command(
@@ -241,7 +242,7 @@ def launch_setup(context):
     ).perform(context)
     robot_description = start_gripper_open(robot_description)
     if cfg["weld"]:
-        robot_description = add_weld_plugins(robot_description, letters)
+        robot_description = add_weld_plugins(robot_description, cube_ids)
 
     robot_state_publisher = Node(
         package="robot_state_publisher",
@@ -302,7 +303,7 @@ def launch_setup(context):
     if camera:
         actions.append(camera_bridge)
     if cfg["weld"]:
-        detach_all = ExecuteProcess(cmd=["python3", "-c", DETACH_ALL.replace("{letters}", letters).replace("{{", "{").replace("}}", "}")], output="screen")
+        detach_all = ExecuteProcess(cmd=["python3", "-c", DETACH_ALL.replace("{cube_ids}", json.dumps(cube_ids)).replace("{{", "{").replace("}}", "}")], output="screen")
         actions.append(RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[detach_all])))
     if cfg["moveit"]:
         actions += moveit_actions(cfg["rviz"], build_moveit_config(camera), sim_time=True)

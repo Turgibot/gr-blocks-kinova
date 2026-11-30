@@ -78,6 +78,7 @@ def test_plays(cfg, mode):
 
 
 def test_world(cfg):
+    from gr_blocks_ros.cube import cubes
     from gr_blocks_ros.world import world_sdf
     textures = os.path.join(HERE, "..", "worlds", "textures")
-    assert world_sdf(Geometry(cfg), towers(cfg, "sim"), textures) == BASE["world"]
+    assert world_sdf(Geometry(cfg), towers(cfg, "sim"), cubes(cfg, "sim"), textures) == BASE["world"]

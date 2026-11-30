@@ -20,7 +20,7 @@ import os
 import sys
 
 EXPERIMENT_JSON = "experiment.json"  # in each experiment folder; optional (no file = no overrides)
-DATA_MAPS = {"towers.sim", "towers.real", "calibration"}  # replaced as a whole by a child or an override
+DATA_MAPS = {"towers.sim", "towers.real", "placed.sim", "placed.real", "cubes", "calibration"}  # replaced as a whole by a child or an override
 FREE = {"custom"}  # a sub-experiment's own settings: any keys
 RESOLVED = "_resolved"  # added to the result: where it came from (parent, experiment, overrides)
 

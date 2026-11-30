@@ -13,20 +13,21 @@ from example_interfaces.srv import Trigger
 from gr_blocks_ros.gr_arm import GrArm, MoveHandle
 from gr_blocks_ros.gripper import DRIVER_TABLE, MODEL_TABLE, angle_to_mm
 
-CUBE_MM = 45.0  # cube width (cube.size in gr_blocks.json)
 SQUEEZE_MM = 15.0  # grasp: command the gap this far below the cube width, so the fingers stall on the cube
-GRASP_TOLERANCE_MM = 8.0  # grasp check: the gap after closing must be within this of CUBE_MM (wide while DRIVER_TABLE is not measured)
+GRASP_TOLERANCE_MM = 8.0  # grasp check: the gap after closing must be within this of the cube width (wide while DRIVER_TABLE is not measured)
 GRIPPER_TIMEOUT = 10.0  # s, longest wait for a gripper move
 
 
 class RealGrArm(GrArm):
     GRIPPER_TABLE = DRIVER_TABLE  # commands go to the driver, in its units (gripper.py)
 
-    def __init__(self, fake=False, **kwargs):
+    def __init__(self, fake=False, cube_mm=45.0, **kwargs):
         """fake: the driver runs Kortex's fake hardware ("use_fake_hardware" in gr_blocks.json): the fingers close to the
-        commanded gap with nothing in between, so the grasp is not checked, and there are no faults to clear."""
+        commanded gap with nothing in between, so the grasp is not checked, and there are no faults to clear.
+        cube_mm: the cubes' width ("cube.size")."""
         super().__init__(**kwargs)
         self._fake = bool(fake)
+        self._cube_mm = float(cube_mm)
         self._reset_fault = self.create_client(Trigger, "/fault_controller/reset_fault")
 
     # ---- gripper ----
@@ -76,18 +77,18 @@ class RealGrArm(GrArm):
         return angle_to_mm(self._joints["finger_joint"], MODEL_TABLE)
 
     # ---- holding a cube: the fingers alone ----
-    def _grasp(self, letter):
+    def _grasp(self, cube_id):
         """Close to SQUEEZE_MM below the cube width (the fingers stall on the cube at the driver's gripper_max_force), then
         check that the gap is the cube width: a smaller gap means the fingers closed on nothing (raises RuntimeError)."""
-        self.move_gripper_dist(CUBE_MM - SQUEEZE_MM).wait(GRIPPER_TIMEOUT + 1.0)
+        self.move_gripper_dist(self._cube_mm - SQUEEZE_MM).wait(GRIPPER_TIMEOUT + 1.0)
         if self._fake:
             return
         time.sleep(0.2)  # the last /joint_states after the stall
         gap = self.gripper_mm()
-        if abs(gap - CUBE_MM) > GRASP_TOLERANCE_MM:
-            raise RuntimeError(f"grasp of cube {letter} missed: the fingers are {gap:.0f} mm apart, the cube is {CUBE_MM:.0f} mm")
+        if abs(gap - self._cube_mm) > GRASP_TOLERANCE_MM:
+            raise RuntimeError(f"grasp of cube {cube_id} missed: the fingers are {gap:.0f} mm apart, the cube is {self._cube_mm:.0f} mm")
 
-    def _release(self, letter, open_mm, duration):
+    def _release(self, cube_id, open_mm, duration):
         """Open to `open_mm`; the cube stays where it was put."""
         self.move_gripper_dist(open_mm, duration).wait(GRIPPER_TIMEOUT + 1.0)
 
@@ -95,11 +96,11 @@ class RealGrArm(GrArm):
     def reset_cubes(self, cubes):
         """By hand: print where each cube goes (towers bottom to top, by their place in base_link) and wait for Enter."""
         towers = {}
-        for letter, (x, y, z) in cubes:
-            towers.setdefault((round(x, 3), round(y, 3)), []).append((z, letter))
+        for cube_id, (x, y, z) in cubes:
+            towers.setdefault((round(x, 3), round(y, 3)), []).append((z, cube_id))
         print("Rebuild the starting towers by hand (bottom to top), robot's view, left (+y) to right:")
         for (x, y), stack in sorted(towers.items(), key=lambda item: -item[0][1]):
-            print(f"  x = {x:.3f} m, y = {y:+.3f} m: {' '.join(letter for _, letter in sorted(stack))}")
+            print(f"  x = {x:.3f} m, y = {y:+.3f} m: {' '.join(cube_id for _, cube_id in sorted(stack))}")
         try:
             input("Press Enter when the towers stand ... ")
         except EOFError:

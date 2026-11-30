@@ -1,7 +1,8 @@
-"""The Gazebo world of the sim, generated from gr_blocks.json at every launch (gr_blocks.launch.py): the table and the riser
-of geometry.Geometry, and one cube per letter of the sim's starting towers, standing on its cell. No ROS, no Gazebo.
+"""The Gazebo world of the sim, generated from the config at every launch (gr_blocks.launch.py): the table and the riser
+of geometry.Geometry, and one model block_<id> per cube of the sim's starting towers, standing on its cell. No ROS, no
+Gazebo.
 
-The cubes' letter textures are worlds/textures/<letter>.png in the package; a letter without one is an error.
+The cube's texture is worlds/textures/<symbol>.png in the package, the symbol of its front face; none is an error.
 """
 import os
 
@@ -34,7 +35,7 @@ BOX = """    <model name="{name}"><static>true</static><pose>{x:.4f} {y:.4f} {z:
         <material><diffuse>{color}</diffuse></material></visual></link></model>
 """
 
-CUBE = """    <model name="block_{letter}">
+CUBE = """    <model name="block_{id}">
       <pose>{x:.4f} {y:.4f} {z:.4f} 0 0 0</pose>
       <link name="link">
         <inertial><mass>0.1</mass><inertia><ixx>3.375e-05</ixx><iyy>3.375e-05</iyy><izz>3.375e-05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
@@ -47,8 +48,8 @@ CUBE = """    <model name="block_{letter}">
 """
 
 
-def world_sdf(geometry, towers, textures_dir):
-    """The world as SDF text. towers: ((column, letters bottom to top), ...), the sim's starting towers."""
+def world_sdf(geometry, towers, cubes, textures_dir):
+    """The world as SDF text. towers: ((column, ids bottom to top), ...), the sim's starting towers; cubes: {id: Cube}."""
     base_z = geometry.base_z_world
     (tx, ty, tz), (cx, cy, _) = geometry.table_box()
     (rx, ry, rz), _ = geometry.ramp_box()
@@ -59,18 +60,19 @@ def world_sdf(geometry, towers, textures_dir):
     for column, letters in towers:
         if not 0 <= column < geometry.columns:
             raise ValueError(f"sim tower in column {column}: the board has columns 0-{geometry.columns - 1}")
-        for row, letter in enumerate(letters):
-            texture = os.path.join(textures_dir, f"{letter}.png")
+        for row, cube_id in enumerate(letters):
+            symbol = cubes[cube_id].label()
+            texture = os.path.join(textures_dir, f"{symbol}.png")
             if not os.path.isfile(texture):
-                raise ValueError(f"no texture for cube {letter} ({texture})")
+                raise ValueError(f"no texture for cube {cube_id} ({texture})")
             x, y, z = geometry.cell(column, row)
-            parts.append(CUBE.format(letter=letter, x=x, y=y, z=z + base_z, s=geometry.cube_size, texture=texture))
+            parts.append(CUBE.format(id=cube_id, x=x, y=y, z=z + base_z, s=geometry.cube_size, texture=texture))
     parts.append("  </world>\n</sdf>\n")
     return "".join(parts)
 
 
-def write_world(geometry, towers, textures_dir, path):
+def write_world(geometry, towers, cubes, textures_dir, path):
     """Write the world to `path` and return it."""
     with open(path, "w") as f:
-        f.write(world_sdf(geometry, towers, textures_dir))
+        f.write(world_sdf(geometry, towers, cubes, textures_dir))
     return path

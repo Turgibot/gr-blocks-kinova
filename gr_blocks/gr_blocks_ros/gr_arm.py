@@ -171,7 +171,7 @@ class GrArm(Node, ABC):
         if self.GRIPPER_TABLE is None:
             raise TypeError(f"{type(self).__name__} does not define GRIPPER_TABLE")
         super().__init__("gr_arm")
-        self._held = None  # the letter of the cube in the gripper (between grasp and release), if any
+        self._held = None  # the id of the cube in the gripper (between grasp and release), if any
         if align and not pointing:
             raise ValueError("align needs pointing=True")
         self._collision_check = bool(collision_check)
@@ -225,37 +225,37 @@ class GrArm(Node, ABC):
     # ---- holding a cube ----
     @property
     def held(self):
-        """The letter of the cube in the gripper (after grasp, until release), or None."""
+        """The id of the cube in the gripper (after grasp, until release), or None."""
         return self._held
 
-    def grasp(self, letter):
-        """Close the gripper on cube `letter`, which the gripper surrounds already; blocks until it is held (raises
-        RuntimeError if not). From then on the cube keeps its place relative to the gripper until release(letter).
+    def grasp(self, cube_id):
+        """Close the gripper on cube `cube_id`, which the gripper surrounds already; blocks until it is held (raises
+        RuntimeError if not). From then on the cube keeps its place relative to the gripper until release(cube_id).
         Only one cube can be held at a time."""
         if self._held is not None:
             raise RuntimeError(f"cube {self._held} is already held: release it first")
-        self._grasp(letter)
-        self._held = letter
+        self._grasp(cube_id)
+        self._held = cube_id
 
-    def release(self, letter, open_mm, duration):
-        """Let go of cube `letter`, leaving it where it is, and open the gripper to `open_mm` in `duration` s; blocks."""
-        if self._held != letter:
-            raise ValueError(f"cube {letter} is not held")
+    def release(self, cube_id, open_mm, duration):
+        """Let go of cube `cube_id`, leaving it where it is, and open the gripper to `open_mm` in `duration` s; blocks."""
+        if self._held != cube_id:
+            raise ValueError(f"cube {cube_id} is not held")
         self._held = None  # even if opening fails, the cube is no longer held on purpose
-        self._release(letter, open_mm, duration)
+        self._release(cube_id, open_mm, duration)
 
     @abstractmethod
-    def _grasp(self, letter):
-        """Subclass: close on cube `letter` and make it held (see grasp)."""
+    def _grasp(self, cube_id):
+        """Subclass: close on cube `cube_id` and make it held (see grasp)."""
 
     @abstractmethod
-    def _release(self, letter, open_mm, duration):
-        """Subclass: let go of cube `letter` and open to `open_mm` (see release)."""
+    def _release(self, cube_id, open_mm, duration):
+        """Subclass: let go of cube `cube_id` and open to `open_mm` (see release)."""
 
     # ---- the cubes and the robot ----
     @abstractmethod
     def reset_cubes(self, cubes):
-        """Put every cube back where it starts. cubes: [(letter, (x, y, z) of its centre in base_link), ...]. Blocks;
+        """Put every cube back where it starts. cubes: [(cube_id, (x, y, z) of its centre in base_link), ...]. Blocks;
         raises RuntimeError if it fails."""
 
     @abstractmethod
@@ -537,11 +537,12 @@ def make_arm(cfg):
     The subclass is imported here, so the real arm never needs the Gazebo Python modules."""
     mode = cfg.get("mode")
     if mode == "sim":
-        from gr_blocks_ros.geometry import Geometry, towers
+        from gr_blocks_ros.cube import cube_ids
+        from gr_blocks_ros.geometry import Geometry
         from gr_blocks_ros.sim_gr_arm import SimGrArm
-        letters = [i for _, ids in towers(cfg, "sim") for i in ids]  # the cubes of the generated world
-        return SimGrArm(letters, Geometry(cfg).base_z_world)
+        geometry = Geometry(cfg)
+        return SimGrArm(cube_ids(cfg, "sim"), geometry.base_z_world, cube_mm=1000 * geometry.cube_size)  # the generated world's cubes
     if mode == "real":
         from gr_blocks_ros.real_gr_arm import RealGrArm
-        return RealGrArm(fake=cfg["use_fake_hardware"])
+        return RealGrArm(fake=cfg["use_fake_hardware"], cube_mm=1000 * float(cfg["cube"]["size"]))
     raise ValueError(f"unknown mode {mode!r} in gr_blocks.json (expected 'sim' or 'real')")

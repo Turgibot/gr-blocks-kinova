@@ -14,21 +14,23 @@ from gr_blocks_ros.gr_arm import GrArm, MoveHandle
 from gr_blocks_ros.gripper import MODEL_TABLE
 
 WORLD = "blocks_world"  # Gazebo world name
-CLOSE_MM = 52.0  # gripper opening when closed on a cube (the weld holds the cube, not the fingers)
+CLOSE_MARGIN_MM = 7.0  # gripper opening when closed on a cube: the cube width + this (the weld holds the cube, not the fingers)
 CLOSE_DURATION = 1.0  # s, closing the gripper on the cube
 
 
 class SimGrArm(GrArm):
     GRIPPER_TABLE = MODEL_TABLE  # Gazebo's finger_joint is the URDF joint itself
 
-    def __init__(self, letters, base_z, **kwargs):
-        """letters: the cubes (models block_<letter> of the generated world, each with a DetachableJoint, gr_blocks.launch.py).
-        base_z: m, height of base_link in the Gazebo world (geometry.Geometry base_z_world, where the launch spawns it)."""
+    def __init__(self, cube_ids, base_z, cube_mm=45.0, **kwargs):
+        """cube_ids: the cubes (models block_<id> of the generated world, each with a DetachableJoint, gr_blocks.launch.py).
+        base_z: m, height of base_link in the Gazebo world (geometry.Geometry base_z_world, where the launch spawns it).
+        cube_mm: the cubes' width ("cube.size")."""
         super().__init__(**kwargs)
         self._base_z = base_z
+        self._close_mm = cube_mm + CLOSE_MARGIN_MM  # 52 mm for the 45 mm cubes
         self._gz = GzNode()  # the attach / detach topics of the cubes' DetachableJoint plugins
-        self._attach_pub = {letter: self._gz.advertise(f"/gr_blocks/attach/{letter}", Empty) for letter in letters}
-        self._detach_pub = {letter: self._gz.advertise(f"/gr_blocks/detach/{letter}", Empty) for letter in letters}
+        self._attach_pub = {cube_id: self._gz.advertise(f"/gr_blocks/attach/{cube_id}", Empty) for cube_id in cube_ids}
+        self._detach_pub = {cube_id: self._gz.advertise(f"/gr_blocks/detach/{cube_id}", Empty) for cube_id in cube_ids}
 
     # ---- gripper ----
     def move_gripper_angle(self, angle, duration=1.0):
@@ -83,15 +85,15 @@ class SimGrArm(GrArm):
         return handle
 
     # ---- holding a cube: close, then weld; unweld, then open ----
-    def _grasp(self, letter):
-        """Close to CLOSE_MM, then weld the cube to the gripper at its current relative pose (the fingers alone do not
+    def _grasp(self, cube_id):
+        """Close to the cube width + CLOSE_MARGIN_MM, then weld the cube to the gripper at its current relative pose (the fingers alone do not
         hold a cube in Gazebo, docs/PHASE3_NOTES.md)."""
-        self.move_gripper_dist(CLOSE_MM, CLOSE_DURATION).wait()
-        self._attach_pub[letter].publish(Empty())
+        self.move_gripper_dist(self._close_mm, CLOSE_DURATION).wait()
+        self._attach_pub[cube_id].publish(Empty())
 
-    def _release(self, letter, open_mm, duration):
+    def _release(self, cube_id, open_mm, duration):
         """Undo the weld (the cube rests under physics again), then open the gripper."""
-        self._detach_pub[letter].publish(Empty())
+        self._detach_pub[cube_id].publish(Empty())
         self.move_gripper_dist(open_mm, duration).wait()
 
     # ---- the cubes and the robot ----
@@ -100,8 +102,8 @@ class SimGrArm(GrArm):
 
         Needs the sim in the same GZ_PARTITION as this process (the usual exports).
         """
-        for letter, (x, y, z) in cubes:
-            request = (f'name: "block_{letter}" position: {{x: {x} y: {y} z: {z + self._base_z}}} '
+        for cube_id, (x, y, z) in cubes:
+            request = (f'name: "block_{cube_id}" position: {{x: {x} y: {y} z: {z + self._base_z}}} '
                        'orientation: {x: 0 y: 0 z: 0 w: 1}')
             try:
                 result = subprocess.run(
@@ -109,9 +111,9 @@ class SimGrArm(GrArm):
                      "--reptype", "gz.msgs.Boolean", "--timeout", "3000", "--req", request],
                     capture_output=True, text=True, timeout=10)
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"gz service set_pose for block_{letter} did not finish within 10 s") from None
+                raise RuntimeError(f"gz service set_pose for block_{cube_id} did not finish within 10 s") from None
             if "true" not in result.stdout:
-                raise RuntimeError(f"could not teleport block_{letter}: {result.stdout.strip() or result.stderr.strip()}")
+                raise RuntimeError(f"could not teleport block_{cube_id}: {result.stdout.strip() or result.stderr.strip()}")
 
     def recover(self):
         """Nothing to do: the simulated arm has no faults."""
