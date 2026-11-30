@@ -52,6 +52,7 @@ OBSERVE_FK_DURATION = 2.4  # s, the joint move to observe at start (was 3.0; 25 
 START_ATTEMPTS = 3  # tries per start-up step before the experiment gives up
 OBSERVE_TIMEOUT = 8.0  # s, the move to observe at start (2.4 s move + ~1 s planning); the first action goal after start-up
                        # sometimes gets no answer, and the retry then succeeds: a short limit keeps that wait short
+GRIPPER_START_TIMEOUT = 4.0  # s, each gripper step of the start-up (closing, then opening; ~1 s each)
 MIN_MOVE_DURATION = 1.0  # s, shortest straight move
 PLACE_CLEARANCE = 0.02  # m, the held cube arrives this far above its place and is then lowered onto the stack
 PLACE_LOWER_DURATION = 1.0  # s
@@ -144,8 +145,12 @@ def load_config():
 
 
 class Experiment:
-    def __init__(self, arm):
-        """arm: the GrArm that plays (make_arm builds the one for the mode in gr_blocks.json)."""
+    def __init__(self, arm, towers=TOWERS, free_play=False):
+        """arm: the GrArm that plays (make_arm builds the one for the mode in gr_blocks.json).
+        towers: the starting towers, ((column, letters bottom to top), ...); the sim's must be TOWERS (its world's cubes).
+        free_play: no word and no score, only the moves the user types (e.g. the real arm with a few cubes)."""
+        self._towers = towers
+        self._free_play = free_play
         self._db = None  # db[column][row], see _reset_board
         self._reset_board()
         # positions[column][row] = (x, y, z) of the centre of a cube at that cell, in base_link (not joint angles)
@@ -164,25 +169,29 @@ class Experiment:
                                        ("ramp", RAMP_SIZE, (0.0, 0.0, -RAMP_HEIGHT / 2 - TABLE_GAP))])
 
     def _go_observe(self):
-        """Every move starts and ends here: the arm at the `observe` pose (config/poses.json), the gripper open to OPEN_MM
-        (it is never fully closed)."""
+        """Every move starts and ends here: the arm at the `observe` pose (config/poses.json), the gripper open to OPEN_MM.
+
+        One step after the other: close the gripper, move the arm, then open the gripper. The real arm may start folded
+        (Kinova's Retract pose), where open fingers reach into the arm's lower links: MoveIt then refuses to plan (start
+        state in collision), and they may touch the real arm. Closed, the fingers are clear of it.
+        """
         with open(os.path.join(get_package_share_directory("gr_blocks_ros"), "config", "poses.json")) as f:
             observe = json.load(f)["observe"]
-        arm = self._arm.move_fk(observe, OBSERVE_FK_DURATION)
-        gripper = self._arm.move_gripper_dist(OPEN_MM, 1.0)
-        deadline = time.monotonic() + OBSERVE_TIMEOUT
-        for name, handle in (("arm", arm), ("gripper", gripper)):
-            if not handle.wait(max(0.0, deadline - time.monotonic())):  # False = timed out (raises if the move failed)
-                arm.cancel()
-                gripper.cancel()
-                raise TimeoutError(f"the {name} did not reach observe within {OBSERVE_TIMEOUT:.0f} s")
+        steps = (("closing the gripper", lambda: self._arm.move_gripper_dist(0.0, 1.0), GRIPPER_START_TIMEOUT),
+                 ("the arm's move to observe", lambda: self._arm.move_fk(observe, OBSERVE_FK_DURATION), OBSERVE_TIMEOUT),
+                 ("opening the gripper", lambda: self._arm.move_gripper_dist(OPEN_MM, 1.0), GRIPPER_START_TIMEOUT))
+        for name, start, timeout in steps:
+            handle = start()
+            if not handle.wait(timeout):  # False = timed out (raises if the move failed)
+                handle.cancel()
+                raise TimeoutError(f"{name} did not finish within {timeout:.0f} s")
 
     def _reset_board(self):
-        """The db as the three starting towers of worlds/blocks_world_long.sdf, bottom to top. Columns count from the left as
-        the robot sees the table (the robot faces +x, so its left is +y): column 3 is the tower at y = +0.09, 4 at y = 0,
-        5 at y = -0.09."""
+        """The db as the starting towers (TOWERS: those of worlds/blocks_world_long.sdf), bottom to top. Columns count from the
+        left as the robot sees the table (the robot faces +x, so its left is +y): column 3 is the tower at y = +0.09, 4 at
+        y = 0, 5 at y = -0.09."""
         self._db = [[None] * ROWS for _ in range(COLUMNS)]
-        for column, tower in TOWERS:
+        for column, tower in self._towers:
             for row, letter in enumerate(tower):
                 self._db[column][row] = letter
 
@@ -204,7 +213,7 @@ class Experiment:
     def _reset_cubes(self):
         """Put every cube back in its starting tower (the arm's reset_cubes: a teleport in the sim), whether or not it was moved."""
         self._arm.reset_cubes([(letter, self._positions[column][row])
-                               for column, tower in TOWERS for row, letter in enumerate(tower)])
+                               for column, tower in self._towers for row, letter in enumerate(tower)])
 
     def start(self):
         """Start-up, each step with a time limit and START_ATTEMPTS tries (raises RuntimeError if one keeps failing): the
@@ -219,12 +228,19 @@ class Experiment:
         self._observe_pose = self._with_retry("recording the observe pose", self._arm.ee_pose)
         print("[start] ready", flush=True)
         while True:
-            print("Pick a word (minimal moves):", ", ".join(f"{w} ({n})" for w, n in self._vocabulary.items()))
-            print("or r to reset the cubes to the starting towers")
-            line = read_line("word / r (Esc to exit)> ")
+            if self._free_play:
+                print("Free play: no word, no score. r to reset the cubes to the starting towers, Enter to start")
+                line = read_line("r / Enter (Esc to exit)> ")
+            else:
+                print("Pick a word (minimal moves):", ", ".join(f"{w} ({n})" for w, n in self._vocabulary.items()))
+                print("or r to reset the cubes to the starting towers")
+                line = read_line("word / r (Esc to exit)> ")
             if line is None:
                 return None
             word = line.strip().upper()
+            if self._free_play and word == "":
+                self._moves = 0
+                return ""
             if word == "R":
                 self._with_retry("resetting the cubes", self._reset_cubes)
                 self._reset_board()
@@ -266,6 +282,8 @@ class Experiment:
         upwards, it holds the word's letters last to first: the last letter on the table, the first letter on top of the
         stack. (HER: R on the table, E on R, H on E.)
         """
+        if self._free_play:
+            return False
         letters = list(reversed(self._word))
         return any(self._db[column][: len(letters)] == letters for column in range(COLUMNS))
 
@@ -461,7 +479,12 @@ class Experiment:
 def main():
     """python3 -m gr_blocks_ros.experiment   (the sim must be running, see docs/HANDOFF_SESSION4.md)"""
     rclpy.init()
-    experiment = Experiment(make_arm(load_config()))
+    cfg = load_config()
+    if cfg.get("mode") == "real":  # the sim's cubes are its world's: always TOWERS
+        towers = tuple((int(column), letters) for column, letters in cfg.get("towers", {}).items()) or TOWERS
+        experiment = Experiment(make_arm(cfg), towers, cfg.get("free_play", False))
+    else:
+        experiment = Experiment(make_arm(cfg))
     try:
         if experiment.start() is None:  # Esc
             return
@@ -477,6 +500,9 @@ def main():
             experiment.play(*move)
         except (RuntimeError, ValueError) as error:  # e.g. no IK solution (out of reach), empty source column
             print(f"move failed: {error}")
+        if experiment._free_play:
+            print(f"moves: {experiment._moves}")
+            continue
         minimum = experiment._vocabulary[experiment._word]
         print(f"moves: {experiment._moves} (minimum {minimum})")
         if experiment.is_done():  # the word is created in one of the columns

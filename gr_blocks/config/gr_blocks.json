@@ -1,12 +1,18 @@
 {
   "mode": "sim",
   "_mode": "sim | real  (sim: Gazebo, SimGrArm; real: the real Gen3 through the Kortex driver, RealGrArm). The experiment's make_arm and the launch both read it. Keys marked (sim) or (real) are used in that mode only",
+  
+  "use_fake_hardware": true,
+  "_use_fake_hardware": "(real) true | false  (true: Kortex's mock hardware, nothing physical moves, the arm starts at Home; false: the real arm moves)",
+  
+  "moveit": true,
+  "_moveit": "true | false  (start move_group: collision-aware planning and IK)",
+  
+  "rviz": false,
+  "_rviz": "true | false  (RViz with the MoveIt layout; only with moveit true)",
 
   "robot_ip": "192.168.1.10",
   "_robot_ip": "(real) IP address of the Gen3",
-
-  "use_fake_hardware": true,
-  "_use_fake_hardware": "(real) true | false  (true: Kortex's mock hardware, nothing physical moves, the arm starts at Home; false: the real arm moves)",
 
   "gripper_max_velocity": 100.0,
   "_gripper_max_velocity": "(real) Robotiq speed limit, percent of its maximum (Kortex driver parameter)",
@@ -16,6 +22,12 @@
 
   "use_internal_bus_gripper_comm": true,
   "_use_internal_bus_gripper_comm": "(real) true | false  (true: the gripper is plugged into the arm's wrist; false: a USB-serial adapter on this computer)",
+
+  "towers": {"3": "WG", "4": "UY"},
+  "_towers": "(real) the starting towers: column (0-8, left to right as the robot sees it) -> letters bottom to top. Empty {} = the sim's three towers (RETH, OMSL, ABWF in columns 3, 4, 5)",
+
+  "free_play": true,
+  "_free_play": "(real) true | false  (true: no word, no score, only the moves you type; for the cubes at hand. false: pick a word of the paper)",
 
   "gui": true,
   "_gui": "(sim) true | false  (false = Gazebo server only, no window)",
@@ -28,12 +40,6 @@
 
   "camera": true,
   "_camera": "true | false  (wrist camera: adds the camera link to the robot, bridges /wrist_mounted_camera/image and /camera_info)",
-
-  "moveit": true,
-  "_moveit": "true | false  (start move_group: collision-aware planning and IK)",
-
-  "rviz": false,
-  "_rviz": "true | false  (RViz with the MoveIt layout; only with moveit true)",
 
   "physics": "dart",
   "_physics": "(sim) dart | bullet  (Gazebo physics engine. dart: Gazebo's default; the weld does not open the gripper, but one of the 2F-140's five mimic joints (left_inner_finger_joint) is not coupled. bullet: bullet-featherstone couples all mimic joints, but a weld makes the fingers drift open)",
