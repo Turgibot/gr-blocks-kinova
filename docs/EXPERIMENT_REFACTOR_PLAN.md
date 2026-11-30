@@ -170,3 +170,33 @@ Tests run on ROS domains other than 78 (78 drives the real arm), on domains chec
 9. Scripts and launch take `EXPERIMENT_DIR`; run folder for the resolved config and temp files.
 10. End to end in the sim: `word_game` plays the same moves as today; a second experiment (other table, arm position,
     cube size, rotated cubes, symbol faces) runs; `word_game` runs again unchanged.
+
+## Status (2026-11-30, end of the first session)
+
+All ten steps are done on `refactor/experiment-class`; nothing is pushed. Commits, oldest first: the plan + config.py;
+geometry from the config; cubes with ids; per-face visuals + board + launch `config:=`; a sim gripper fix; the base
+class + experiments + MoveIt cubes; the scripts. A collaborator's guide is `experiments/README.md`.
+
+Verified:
+- `python3 -m pytest gr_blocks/test`: 97 tests. `test_regression.py` compares with `test/baseline.json`, made at
+  c6852c0 (`make_baseline.py`): cells, MoveIt boxes, the world's cubes, and all 1032 arm calls of 90 random moves are
+  the same (with `moveit_cubes` off; with it on, the same motion plus attach/detach and two unchecked segments).
+- Sim, headless, own ROS domain and GZ_PARTITION: word_game through `run_sim.sh` (HER in 3 moves, 10/10); 6 grid moves
+  with the cubes in MoveIt, cubes in their cells in Gazebo; `_template` (other table, arm position, 40 mm cubes,
+  symbols, rotated cubes, a requested yaw) reaches its goal, Gazebo agrees with the board, the wrist camera shows the
+  symbols; face images upright on all six faces (`test/render_faces.py`).
+- Real-arm code path on Kortex mock hardware only (`run_demo.sh GUY use_fake_hardware=true`): GUY in 3 moves.
+
+Not verified: anything on the real arm. To check tomorrow: `run_real.sh word_game` (the cubes in MoveIt on the real arm:
+if moves are refused that worked before, `moveit_cubes=false` restores the old behaviour); `run_calibrate.sh` (now writes
+into the parent json without an experiment, or into the experiment's json with one).
+
+Found on the way:
+- Sim gripper (fixed, sim only): closed to its 0.7 rad limit, finger_joint jammed closed until an arm move freed it, so
+  the first moves after start-up ran with closed fingers. Capped at 0.6 rad.
+- MoveIt refuses moves whose fingers would hit a neighbouring cube (measured: 16.6 mm into it); before, the arm would
+  have pushed that cube. Places near the base (x 0.62 with the tilted approach) cannot return to observe in a straight
+  line, with or without the cubes in MoveIt (a reach limit, not new).
+- Not changed (needs your OK, outside the approved files): `package.xml` should declare `python3-pil` (textures.py);
+  `docs/REAL_ARM.md`'s dry run (`python3 -m gr_blocks_ros.experiment` without arguments) now runs the base class (free
+  play) with the installed json, not the word game.
