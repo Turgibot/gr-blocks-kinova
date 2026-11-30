@@ -8,9 +8,9 @@ robot), +y (the robot's left), -y, +z (top), -z (bottom).
 Config ("cubes" in gr_blocks.json, or an experiment's json):
     "cubes": {"A2": "A",                                     all six faces show "A"
               "S":  {"faces": {"all": "*", "+z": "B"},       "*" everywhere, "B" on top
-                     "color": "yellow"},                     the body colour (default white)
+                     "color": "yellow"},                     the body colour (default light wood, #f0deba)
               "P":  {"faces": {"-x": {"image": "p.png"}}}}   an image (relative to the experiment folder) on the front only
-A face is a string (text, drawn in black) or {"text": .., "color": ..} or {"image": ..}. A cube in the towers or placed
+A face is a string (text, drawn in blue) or {"text": .., "color": ..} or {"image": ..}. A cube in the towers or placed
 that "cubes" does not list shows its id on every face: "towers": {"sim": {"2": "RETH"}} are cubes R, E, T, H.
 """
 import re
@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 FACES = ("+x", "-x", "+y", "-y", "+z", "-z")
 FRONT = "-x"  # the face towards the robot at yaw 0
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_]+$")  # ids become Gazebo model and topic names
+DEFAULT_COLOR = "#f0deba"  # the body: light wood (worlds/textures/*.png)
+DEFAULT_TEXT_COLOR = "#284696"  # the symbols: blue
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,7 @@ class Face:
     """A symbol on a face: text (in `color`), or an image file; both None = a blank face."""
     text: str | None = None
     image: str | None = None
-    color: str = "black"
+    color: str = DEFAULT_TEXT_COLOR
 
     @property
     def label(self):
@@ -40,7 +42,7 @@ class Face:
 class Cube:
     id: str
     faces: dict = field(default_factory=dict)  # face (FACES) -> Face
-    color: str = "white"
+    color: str = DEFAULT_COLOR
 
     def face(self, name=FRONT):
         return self.faces.get(name, Face())
@@ -80,7 +82,7 @@ def parse_cube(cube_id, value):
     for name in FACES:
         if name in faces_cfg:
             faces[name] = parse_face(faces_cfg[name], f"cube {cube_id} face {name}")
-    return Cube(cube_id, faces, value.get("color", "white"))
+    return Cube(cube_id, faces, value.get("color", DEFAULT_COLOR))
 
 
 def cube_ids(cfg, mode):

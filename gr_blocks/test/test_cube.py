@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from gr_blocks_ros.cube import FACES, Face, cube_ids, cubes, parse_cube  # noqa: E402
+from gr_blocks_ros.cube import DEFAULT_COLOR, FACES, Face, cube_ids, cubes, parse_cube  # noqa: E402
 
 
 def cfg(towers=None, placed=None, table=None):
@@ -14,7 +14,7 @@ def cfg(towers=None, placed=None, table=None):
 
 def test_default_cube_shows_its_id():
     c = parse_cube("R", None)
-    assert all(c.label(f) == "R" for f in FACES) and c.color == "white"
+    assert all(c.label(f) == "R" for f in FACES) and c.color == DEFAULT_COLOR
 
 
 def test_text_everywhere():
@@ -30,7 +30,7 @@ def test_faces_all_and_override():
 
 def test_missing_faces_are_blank():
     c = parse_cube("P", {"faces": {"-x": {"text": "Q", "color": "red"}}})
-    assert c.label() == "Q" and c.face().color == "red" and c.label("+x") == "" and c.face("+z") == Face()
+    assert c.label() == "Q" and c.face().color == "red" and c.color == DEFAULT_COLOR and c.label("+x") == "" and c.face("+z") == Face()
 
 
 @pytest.mark.parametrize("cube_id, value", [("a-b", None), ("A", {"faces": {"top": "x"}}), ("A", {"size": 1}),

@@ -77,8 +77,23 @@ def test_plays(cfg, mode):
             play(e, err["move"])
 
 
-def test_world(cfg):
+def test_world(cfg, tmp_path):
+    """The table, the riser and the header are the same text; every cube has the same name and position (its visuals
+    changed: one plate per face, step 4)."""
+    import re
+    from gr_blocks_ros.board import start_poses
     from gr_blocks_ros.cube import cubes
+    from gr_blocks_ros.textures import face_textures
     from gr_blocks_ros.world import world_sdf
-    textures = os.path.join(HERE, "..", "worlds", "textures")
-    assert world_sdf(Geometry(cfg), towers(cfg, "sim"), cubes(cfg, "sim"), textures) == BASE["world"]
+    g, cs = Geometry(cfg), cubes(cfg, "sim")
+    textures = face_textures(cs, str(tmp_path), os.path.join(HERE, "..", "worlds", "textures"))
+    new = world_sdf(g, start_poses(cfg, "sim", g), cs, textures)
+    first = BASE["world"].index('    <model name="block_')
+    assert new[:first] == BASE["world"][:first]
+    pose = re.compile(r'<model name="(block_\w+)">\s*<pose>([-\d. ]+)</pose>')
+    old_cubes = [(m, [float(v) for v in p.split()]) for m, p in pose.findall(BASE["world"])]
+    new_cubes = [(m, [float(v) for v in p.split()]) for m, p in pose.findall(new)]
+    assert [m for m, _ in new_cubes] == [m for m, _ in old_cubes] and len(new_cubes) == 12
+    for (_, a), (_, b) in zip(new_cubes, old_cubes):
+        assert a[:3] == b[:3] and a[3:] == [0, 0, 0] and b[3:] == [0, 0, 0]
+    assert all(t.startswith(os.path.join(HERE, "..", "worlds", "textures")) for faces in textures.values() for t in faces.values())

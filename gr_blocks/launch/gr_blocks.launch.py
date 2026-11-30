@@ -3,6 +3,13 @@ in that json (each "_field" key lists the options of "field"). Edit the json in 
 
     ros2 launch gr_blocks_ros gr_blocks.launch.py
 
+or give it a resolved config (gr_blocks_ros.config: gr_blocks.json + an experiment's json + overrides; scripts/run_*.sh do):
+
+    ros2 launch gr_blocks_ros gr_blocks.launch.py config:=RUN_DIR/resolved.json
+
+The files the launch generates (world, textures, YAML copies) go next to that config (RUN_DIR/launch_files), or into the
+system's temp folder without it.
+
 mode "sim":  Gazebo with the Gen3 + Robotiq 2F-140 (arm at the SRDF "Home" pose), optional wrist camera, optional
              move_group (+ RViz). Nothing moves the arm; it is spawned at Home.
 mode "real": the Kortex driver for the real Gen3 + 2F-140 at "robot_ip" (or Kortex's fake hardware with
@@ -27,15 +34,17 @@ import yaml
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler
+from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, FindExecutable
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
+from gr_blocks_ros.board import start_poses
 from gr_blocks_ros.cube import cubes as config_cubes
-from gr_blocks_ros.geometry import Geometry, towers
+from gr_blocks_ros.geometry import Geometry
+from gr_blocks_ros.textures import face_textures
 from gr_blocks_ros.world import write_world
 
 MOVEIT_PKG = "kinova_gen3_7dof_robotiq_2f_85_moveit_config"  # kinematics / OMPL / RViz layout only
@@ -54,10 +63,19 @@ def named_pose(name, group="manipulator"):
 CONTROLLERS = ["joint_state_broadcaster", "joint_trajectory_controller", "robotiq_gripper_controller"]
 
 
+_FILES_DIR = [tempfile.gettempdir()]  # where tmp_path puts generated files (set by launch_setup)
+
+
+def tmp_path(name):
+    """Path of a generated file: in the run folder (config:=) or the temp folder."""
+    os.makedirs(_FILES_DIR[0], exist_ok=True)
+    return os.path.join(_FILES_DIR[0], name)
+
+
 def home_positions_file():
     """Write the SRDF Home pose as the YAML that kinova.urdf.xacro's initial_positions_file expects; return its path."""
     home = named_pose("Home")  # {"joint_1": 0.0, "joint_2": 0.26, ...}
-    path = os.path.join(tempfile.gettempdir(), "gr_blocks_ros_initial_positions_home.yaml")
+    path = tmp_path("gr_blocks_ros_initial_positions_home.yaml")
     with open(path, "w") as f:
         f.writelines(f"{joint}: {value}\n" for joint, value in sorted(home.items()))
     return path
@@ -127,7 +145,7 @@ def controllers_with_gain(yaml_path, gain):
     with open(yaml_path) as f:
         text = f.read()
     text += f"\ngz_ros_control:\n  ros__parameters:\n    position_proportional_gain: {float(gain)}\n"
-    path = os.path.join(tempfile.gettempdir(), f"gr_blocks_ros_controllers_gain_{float(gain)}.yaml")
+    path = tmp_path(f"gr_blocks_ros_controllers_gain_{float(gain)}.yaml")
     with open(path, "w") as f:
         f.write(text)
     return path
@@ -143,7 +161,7 @@ def gui_config_file(camera_pose):
     text, n = re.subn(r"<camera_pose>[^<]*</camera_pose>", f"<camera_pose>{camera_pose}</camera_pose>", text, count=1)
     if n != 1:
         raise RuntimeError(f"no <camera_pose> in {default}")
-    path = os.path.join(tempfile.gettempdir(), "gr_blocks_ros_gui.config")
+    path = tmp_path("gr_blocks_ros_gui.config")
     with open(path, "w") as f:
         f.write(text)
     return path
@@ -216,7 +234,10 @@ def launch_setup(context):
     share = get_package_share_directory("gr_blocks_ros")
     kortex_description = get_package_share_directory("kortex_description")
     controllers_file = os.path.join(share, "config", "ros2_controllers_2f140_sim.yaml")  # names finger_joint for the 2F-140
-    with open(os.path.join(share, "config", "gr_blocks.json")) as f:
+    config = LaunchConfiguration("config").perform(context)
+    if config:
+        _FILES_DIR[0] = os.path.join(os.path.dirname(os.path.abspath(config)), "launch_files")
+    with open(config or os.path.join(share, "config", "gr_blocks.json")) as f:
         cfg = json.load(f)
     if cfg.get("mode") == "real":
         return real_actions(cfg)
@@ -224,11 +245,14 @@ def launch_setup(context):
         raise RuntimeError(f"gr_blocks.json mode {cfg.get('mode')!r}: expected 'sim' or 'real'")
     controllers_file = controllers_with_gain(controllers_file, cfg["position_gain"])
     gui, camera = cfg["gui"], cfg["camera"]
-    # the world: generated from the json (the table, the riser, the sim's starting towers; geometry.py, world.py)
-    geometry, sim_towers, cubes = Geometry(cfg), towers(cfg, "sim"), config_cubes(cfg, "sim")
+    # the world: generated from the config (the table, the riser, the sim's cubes at their starting poses, their faces'
+    # images; geometry.py, board.py, textures.py, world.py)
+    geometry, cubes = Geometry(cfg), config_cubes(cfg, "sim")
     cube_ids = list(cubes)
-    world = write_world(geometry, sim_towers, cubes, os.path.join(share, "worlds", "textures"),
-                        os.path.join(tempfile.gettempdir(), "gr_blocks_ros_world.sdf"))
+    textures = face_textures(cubes, tmp_path("gr_blocks_ros_textures"),
+                             os.path.join(share, "worlds", "textures"), (cfg.get("_resolved") or {}).get("experiment"))
+    world = write_world(geometry, start_poses(cfg, "sim", geometry), cubes, textures,
+                        tmp_path("gr_blocks_ros_world.sdf"))
 
     robot_description = Command(
         [
@@ -320,7 +344,7 @@ def controllers_with_local_joint_states(yaml_path):
     with open(yaml_path) as f:
         params = yaml.safe_load(f)
     params.setdefault("joint_state_broadcaster", {}).setdefault("ros__parameters", {})["use_local_topics"] = True
-    path = os.path.join(tempfile.gettempdir(), "gr_blocks_ros_controllers_real.yaml")
+    path = tmp_path("gr_blocks_ros_controllers_real.yaml")
     with open(path, "w") as f:
         yaml.safe_dump(params, f)
     return path
@@ -373,4 +397,7 @@ def real_actions(cfg):
 
 
 def generate_launch_description():
-    return LaunchDescription([OpaqueFunction(function=launch_setup)])
+    return LaunchDescription([
+        DeclareLaunchArgument("config", default_value="",
+                              description="a resolved config (gr_blocks_ros.config); empty = the installed gr_blocks.json"),
+        OpaqueFunction(function=launch_setup)])
