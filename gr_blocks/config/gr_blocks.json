@@ -23,26 +23,38 @@
   "use_internal_bus_gripper_comm": true,
   "_use_internal_bus_gripper_comm": "(real) true | false  (true: the gripper is plugged into the arm's wrist; false: a USB-serial adapter on this computer)",
 
+  "table": {"size": [1.20, 0.60], "thickness": 0.30},
+  "_table": "m, the table top in x (forward) and y (the real table: 1.20 x 0.60), and the table box's thickness (MoveIt and the sim; in the sim it stands on the ground). The table's edges are parallel to the robot's x and y",
+
+  "arm": {"position": [-0.514, 0.060]},
+  "_arm": "m, where the robot stands on the table: base_link (centre of the bottom of the base) relative to the centre of the table top, along the robot's x (forward) and y (left). [-0.514, 0.060]: the base's back edge (46 mm radius) 4 cm in from the table's back edge, the base 6 cm left of the table's centre line (calibration 2026-11-30)",
+
+  "ramp": {"height": 0.080, "footprint": [0.17, 0.17]},
+  "_ramp": "m, the riser the robot base stands on (it moves with the arm): height = how far the table top is below base_link (real arm: 80 mm); footprint (x, y), centred under the base (assumed: the base, 0.092 m across, with a margin)",
+
+  "cube": {"size": 0.045, "gap": 0.0005},
+  "_cube": "m, the cubes' edge (one size per experiment) and the gap left under a cube put on the table or on another cube",
+
+  "layout": {"type": "grid", "tower_x": 0.85, "columns": 7, "columns_y": -0.060, "column_spacing": 0.09, "rows": 9},
+  "_layout": "where \"towers\" stand. type grid: columns 0 .. columns-1 (left to right as the robot sees it) at x = tower_x, y = columns_y + column_spacing * ((columns - 1) / 2 - c), rows 0 .. rows-1 upwards from the table; columns_y is the middle column's y (+ = the robot's left). type none: no grid, the cubes stand where \"placed\" puts them",
+
+  "cubes": {},
+  "_cubes": "the cubes by id (letters, digits, _): id -> \"A\" (that symbol on all six faces) or {\"faces\": {\"all\": \"A\", \"+z\": \"B\"}, \"color\": \"white\"} (a face is text or {\"image\": \"file.png\"} relative to the experiment folder; faces +x -x +y -y +z -z of the cube, -x faces the robot at yaw 0). A cube in towers or placed that is not listed here shows its id on all faces",
+
   "towers": {"sim": {"2": "RETH", "3": "OMSL", "4": "ABWF"}, "real": {"3": "WG", "4": "UY"}},
-  "_towers": "the starting towers per mode: column (0 .. columns-1, left to right as the robot sees it) -> letters bottom to top. sim: the cubes of the generated world (letters with a texture in worlds/textures); real: the cubes at hand, built by hand at r",
+  "_towers": "the starting towers per mode on the grid: column -> cube ids bottom to top, a string (one id per character) or a list. sim: the cubes of the generated world; real: the cubes at hand, built by hand at the start and at r",
+
+  "placed": {"sim": {}, "real": {}},
+  "_placed": "the starting cubes off the grid, per mode: id -> {\"xy\": [x, y], \"yaw\": deg} (on the table, base_link) or {\"on\": id} (on top of that cube, same yaw)",
+
+  "moveit_cubes": true,
+  "_moveit_cubes": "true | false  (true: every cube not held is a collision box in MoveIt's planning scene and the held cube is attached to the gripper; false: MoveIt knows only the table and the riser, as before)",
+
+  "moveit_cube_padding": 0.0,
+  "_moveit_cube_padding": "m, added to each side of the cubes' collision boxes in MoveIt",
 
   "free_play": true,
-  "_free_play": "true | false  (true: no word, no score, only the moves you type. false: pick a word of the paper; it assumes the sim's towers RETH, OMSL, ABWF)",
-
-  "ramp_height": 0.080,
-  "_ramp_height": "m, the riser under the robot base: the table top is this far below the bottom of the base (base_link). Real arm: 80 mm; the sim's world is generated with it",
-
-  "columns": 7,
-  "_columns": "number of columns, 0.09 m apart, centred on columns_y (y = columns_y + 0.09 * ((columns - 1) / 2 - c)): 7 -> column 3 in the middle",
-
-  "columns_y": -0.060,
-  "_columns_y": "m, y of the middle column in base_link (+ = the robot's left). -0.060: the base is 6 cm left of the table's centre line (calibration 2026-11-30)",
-
-  "table_size": [1.20, 0.60],
-  "_table_size": "m, the table top in x (forward) and y: the real table, 1.20 x 0.60. The MoveIt table box and the sim's table",
-
-  "table_center": [0.514, -0.060],
-  "_table_center": "m, centre of the table top in base_link (x, y): x from -0.086 (the base's back edge, 46 mm radius, 4 cm in from the table's edge) to 1.114, y from -0.36 to +0.24",
+  "_free_play": "true | false  (word_game: true = no word, no score, only the moves you type; false = pick a word of the paper; it assumes the sim's towers RETH, OMSL, ABWF)",
 
   "gui": true,
   "_gui": "(sim) true | false  (false = Gazebo server only, no window)",

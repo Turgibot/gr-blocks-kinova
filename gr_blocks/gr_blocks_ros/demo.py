@@ -16,7 +16,7 @@ from gr_blocks_ros import experiment as ex
 MAX_STATES = 200000  # the search gives up beyond this many boards (12 cubes in 9 columns, the sim's, is far more)
 
 
-def plan(columns, word, rows=ex.ROWS):
+def plan(columns, word, rows=9):
     """Shortest list of (src, dest) moves from `columns` (tuple per column of its letters, bottom to top) to a board where
     one column holds `word` reversed from the table up; among the shortest, destinations near the source come first (short
     sideways moves). None if it cannot be built (missing letters); raises RuntimeError if the board is too big to search."""
@@ -73,7 +73,7 @@ def main():
     e.show_board()
     columns = [tuple(c for c in column if c is not None) for column in e._db]
     try:
-        moves = plan(columns, word)
+        moves = plan(columns, word, e._rows)
     except RuntimeError as error:
         print(f"no plan for {word}: {error}")
         return

@@ -225,7 +225,7 @@ def launch_setup(context):
     gui, camera = cfg["gui"], cfg["camera"]
     # the world: generated from the json (the table, the riser, the sim's starting towers; geometry.py, world.py)
     geometry, sim_towers = Geometry(cfg), towers(cfg, "sim")
-    letters = "".join(tower for _, tower in sim_towers)
+    letters = "".join(i for _, ids in sim_towers for i in ids)
     world = write_world(geometry, sim_towers, os.path.join(share, "worlds", "textures"),
                         os.path.join(tempfile.gettempdir(), "gr_blocks_ros_world.sdf"))
 
@@ -261,7 +261,7 @@ def launch_setup(context):
         package="ros_gz_sim",
         executable="create",
         output="screen",
-        # the base on the riser (model `ramp`) on the table top (z = 0.30): 0.30 + ramp_height
+        # the base on the riser (model `ramp`) on the table top (z = table thickness): thickness + ramp height
         arguments=["-string", robot_description, "-name", "gen3", "-x", "0.0", "-y", "0.0", "-z", f"{geometry.base_z_world:.4f}"],
     )
     clock_bridge = Node(

@@ -13,7 +13,7 @@ from example_interfaces.srv import Trigger
 from gr_blocks_ros.gr_arm import GrArm, MoveHandle
 from gr_blocks_ros.gripper import DRIVER_TABLE, MODEL_TABLE, angle_to_mm
 
-CUBE_MM = 45.0  # cube width (experiment.CUBE_SIZE)
+CUBE_MM = 45.0  # cube width (cube.size in gr_blocks.json)
 SQUEEZE_MM = 15.0  # grasp: command the gap this far below the cube width, so the fingers stall on the cube
 GRASP_TOLERANCE_MM = 8.0  # grasp check: the gap after closing must be within this of CUBE_MM (wide while DRIVER_TABLE is not measured)
 GRIPPER_TIMEOUT = 10.0  # s, longest wait for a gripper move

@@ -1,7 +1,7 @@
 """Experiment: a test game for the arm that unstacks and restacks cubes. No real purpose except testing things.
 
 The cube stacks are stored in a columns x 9 matrix (the db): db[column][row].
-  column 0..columns-1, counted from the left as the robot sees the table ("columns" in gr_blocks.json: 7).
+  column 0..columns-1, counted from the left as the robot sees the table ("layout.columns" in gr_blocks.json: 7).
   row    0..8, counted upwards from the table (row 0 is the cube on the table).
 Where the cells and the table are: geometry.py, from gr_blocks.json (the same for the sim and the real arm).
 A cell holds the cube there (None = empty).
@@ -20,7 +20,7 @@ import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 
-from gr_blocks_ros.geometry import CUBE_SIZE, FIRST_CUBE_Z, ROW_SPACING, ROWS, Geometry, towers as config_towers
+from gr_blocks_ros.geometry import Geometry, towers as config_towers
 from gr_blocks_ros.gr_arm import make_arm
 
 # The geometry (cells, table, riser) is geometry.Geometry, from gr_blocks.json; the starting towers are its "towers" per mode.
@@ -135,12 +135,14 @@ class Experiment:
         self._geometry = geometry
         self._columns = geometry.columns
         self._table_z = geometry.table_z  # the table top in base_link
+        self._rows = geometry.rows
+        self._size = geometry.cube_size  # the cubes' edge
         self._towers = towers
         self._free_play = free_play
         self._db = None  # db[column][row], see _reset_board
         self._reset_board()
         # positions[column][row] = (x, y, z) of the centre of a cube at that cell, in base_link (not joint angles)
-        self._positions = [[geometry.cell(column, row) for row in range(ROWS)] for column in range(self._columns)]
+        self._positions = [[geometry.cell(column, row) for row in range(self._rows)] for column in range(self._columns)]
         self._observe_pose = None  # (position, quaternion) of end_effector_link at observe, recorded in start()
         self._vocabulary = load_vocabulary()
         self._word = None  # chosen in start()
@@ -174,7 +176,7 @@ class Experiment:
     def _reset_board(self):
         """The db as the starting towers ("towers" in gr_blocks.json for the mode), bottom to top. Columns count from the
         left as the robot sees the table (the robot faces +x, so its left is +y)."""
-        self._db = [[None] * ROWS for _ in range(self._columns)]
+        self._db = [[None] * self._rows for _ in range(self._columns)]
         for column, tower in self._towers:
             for row, letter in enumerate(tower):
                 self._db[column][row] = letter
@@ -239,7 +241,7 @@ class Experiment:
 
     def show_board(self):
         """Print the db: row 0 (the table) at the bottom, columns 0..8 from the left."""
-        for row in range(ROWS - 1, -1, -1):
+        for row in range(self._rows - 1, -1, -1):
             print(f"{row} | " + " ".join(self._db[column][row] or "." for column in range(self._columns)))
         print("    " + "-" * (2 * self._columns - 1))
         print("    " + " ".join(str(column) for column in range(self._columns)))
@@ -294,15 +296,14 @@ class Experiment:
         """Where the grasp holds the cube, relative to its centre: TILT_GRASP_RAISE up for a tilted approach, else the centre."""
         return np.array([0.0, 0.0, TILT_GRASP_RAISE if approach[2] != 0 else 0.0])
 
-    @staticmethod
-    def _grasp_position(cube, approach):
+    def _grasp_position(self, cube, approach):
         """End effector position that puts the pad frame where the approach line through the grip point (the cube centre,
         raised by _grip_offset when tilted) enters the cube.
 
-        Horizontal: the front face, CUBE_SIZE / 2 before the centre. Tilted by p <= 45 deg: still the front face,
-        CUBE_SIZE / 2 / cos(p) before the grip point (at 45 deg and no raise, the top-front edge).
+        Horizontal: the front face, size / 2 before the centre. Tilted by p <= 45 deg: still the front face,
+        size / 2 / cos(p) before the grip point (at 45 deg and no raise, the top-front edge).
         """
-        depth = (CUBE_SIZE / 2) / max(abs(approach[0]), abs(approach[2]))
+        depth = (self._size / 2) / max(abs(approach[0]), abs(approach[2]))
         return np.asarray(cube, float) + Experiment._grip_offset(approach) - approach * (depth + TCP_OFFSET)
 
     def _reach(self, cube, approach):
@@ -327,21 +328,20 @@ class Experiment:
         height = self._height(column) - (1 if skip_top else 0)
         if height <= 0:
             return self._table_z
-        return self._table_z + FIRST_CUBE_Z + CUBE_SIZE / 2 + ROW_SPACING * (height - 1)
+        return self._geometry.level(height - 1) + self._size / 2
 
-    @staticmethod
-    def _transit_profile(y_src, y_dest, columns):
+    def _transit_profile(self, y_src, y_dest, columns):
         """Sideways path of the held cube's centre as (y, z) corners, from above the source to above the destination.
 
         columns: (y, z_required) of each column the cube passes, where z_required is the lowest cube-centre z that keeps it
         TRANSIT_CLEARANCE above that column's top. A column counts while the held cube + fingers (half-width
-        CUBE_SIZE / 2 + FINGER_MARGIN_Y) are within TRANSIT_CLEARANCE of its footprint (half-width CUBE_SIZE / 2) in y.
+        size / 2 + FINGER_MARGIN_Y) are within TRANSIT_CLEARANCE of its footprint (half-width size / 2) in y.
         The path starts at the highest requirement (the lift), never climbs (it follows the highest requirement still ahead),
         and descends at DESCENT_SLOPE once the requirement ahead allows it: so it only comes down after the tallest column
         is passed (with several equally tall columns, the last of them in the direction of travel, even across lower columns
         in between), and every cube keeps at least TRANSIT_CLEARANCE vertically or horizontally.
         """
-        reach = CUBE_SIZE / 2 + FINGER_MARGIN_Y + CUBE_SIZE / 2 + TRANSIT_CLEARANCE  # |y - y_column| below which a column counts
+        reach = self._size / 2 + FINGER_MARGIN_Y + self._size / 2 + TRANSIT_CLEARANCE  # |y - y_column| below which a column counts
         length = abs(y_dest - y_src)
         sign = 1.0 if y_dest >= y_src else -1.0
         s = np.linspace(0.0, length, max(2, int(round(length / 0.001)) + 1))  # 1 mm samples along the way
@@ -412,7 +412,7 @@ class Experiment:
         if not self._db[src_column][0]:
             raise ValueError(f"column {src_column} is empty: nothing to pick")
         place_row = self._height(dest_column) - (1 if dest_column == src_column else 0)  # the picked cube is gone from its column
-        if place_row >= ROWS:
+        if place_row >= self._rows:
             raise ValueError(f"column {dest_column} is full")
         try:
             pick_row = self._height(src_column) - 1
@@ -430,7 +430,7 @@ class Experiment:
             # the columns from source to destination, plus the one just outside each end: with COLUMN_SPACING (0.09) below the
             # clearance reach (0.115, see _transit_profile) those neighbours are also within 5 cm of the path near its ends
             low, high = sorted((src_column, dest_column))
-            columns = [(self._positions[c][0][1], self._top_z(c, skip_top=c == src_column) + TRANSIT_CLEARANCE + CUBE_SIZE / 2)
+            columns = [(self._positions[c][0][1], self._top_z(c, skip_top=c == src_column) + TRANSIT_CLEARANCE + self._size / 2)
                        for c in range(max(0, low - 1), min(self._columns - 1, high + 1) + 1)]
             grip = position - cube  # end effector relative to the held cube's centre: constant while it is held
             aim = self._grip_offset(approach)  # the aim goes through the grip point, so the gripper keeps the grasp's pitch

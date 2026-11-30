@@ -68,11 +68,11 @@ def ask_cell(e):
         parts = line.split()
         try:
             column, row = int(parts[0]), int(parts[1])
-            if len(parts) == 2 and 0 <= column < e._columns and 0 <= row < ex.ROWS:
+            if len(parts) == 2 and 0 <= column < e._columns and 0 <= row < e._rows:
                 return column, row
         except (IndexError, ValueError):
             pass
-        print(f"expected: column 0-{e._columns - 1} and row 0-{ex.ROWS - 1}, e.g. 0 0")
+        print(f"expected: column 0-{e._columns - 1} and row 0-{e._rows - 1}, e.g. 0 0")
 
 
 def parse_jog(line):
