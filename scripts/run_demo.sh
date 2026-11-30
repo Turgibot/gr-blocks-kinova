@@ -1,14 +1,17 @@
 #!/bin/bash
-# Demo on the real Gen3: the arm builds a word by itself (gr_blocks_ros.demo; default GUY). Usage: run_demo.sh [WORD]
-# Sets gr_blocks.json to real mode on the real hardware (MoveIt on, RViz off), rebuilds, starts the launch in the
-# background, then runs the demo in this terminal. Esc (or Ctrl+C) stops everything.
+# Demo on the real Gen3: the arm builds a word by itself (experiments/word_demo).
+#   scripts/run_demo.sh [WORD] [key=value ...]     (default GUY)
+# The same as scripts/run_real.sh word_demo custom.word=WORD. Esc (or Ctrl+C) stops everything.
 source "$(dirname "$0")/run_common.sh"
 
-set_json mode='"real"' use_fake_hardware=false moveit=true rviz=false || exit 1
+WORD=${1:-GUY}
+[ $# -gt 0 ] && shift
+parse_args word_demo "$@"
 build_and_source
-start_launch demo
+resolve_config demo mode='"real"' use_fake_hardware=false moveit=true rviz=false "custom.word=\"$WORD\""
+start_launch
 echo
 echo "THE ARM WILL MOVE: on start it moves to the observe pose."
 echo "E-stop in reach, nobody in the workspace."
 read -r -p "Press Enter to start (Ctrl+C to stop) " || exit 1
-python3 -m gr_blocks_ros.demo "${1:-GUY}"
+run_experiment
