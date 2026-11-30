@@ -14,10 +14,10 @@
   "robot_ip": "192.168.1.10",
   "_robot_ip": "(real) IP address of the Gen3",
 
-  "gripper_max_velocity": 100.0,
+  "gripper_max_velocity": 10.0,
   "_gripper_max_velocity": "(real) Robotiq speed limit, percent of its maximum (Kortex driver parameter)",
 
-  "gripper_max_force": 100.0,
+  "gripper_max_force": 10.0,
   "_gripper_max_force": "(real) Robotiq force limit, percent of its maximum (Kortex driver parameter)",
 
   "use_internal_bus_gripper_comm": true,
@@ -28,6 +28,21 @@
 
   "free_play": true,
   "_free_play": "(real) true | false  (true: no word, no score, only the moves you type; for the cubes at hand. false: pick a word of the paper)",
+
+  "ramp_height": 0.080,
+  "_ramp_height": "(real) m, the riser under the robot base: the table top is this far below the bottom of the base (base_link). The sim's is 0.058 (its world)",
+
+  "columns": 7,
+  "_columns": "(real) number of columns, 0.09 m apart and centred on the base (y = 0.09 * ((columns - 1) / 2 - c)): 7 -> column 3 straight ahead, 0 at y = +0.27 (left) .. 6 at y = -0.27. The sim has 9",
+
+  "columns_y": -0.060,
+  "_columns_y": "(real) m, y of the middle column in base_link (+ = the robot's left). -0.060: the base is 6 cm left of the table's centre line (calibration 2026-11-30)",
+
+  "table_size": [1.25, 0.60],
+  "_table_size": "(real) m, the table top in x (forward) and y for the MoveIt table box. The table is 1.20 x 0.60 with the base 4 cm in from its back edge; x is 5 cm longer to cover both readings of that (base centre or base edge 4 cm in)",
+
+  "table_center": [0.535, -0.060],
+  "_table_center": "(real) m, centre of the table top in base_link (x, y): x from -0.09 to 1.16, y from -0.36 to +0.24 (the table centred on the columns, 6 cm right of the base)",
 
   "gui": true,
   "_gui": "(sim) true | false  (false = Gazebo server only, no window)",
@@ -48,5 +63,8 @@
   "_position_gain": "(sim) number > 0 | 0  (gz_ros2_control position_proportional_gain: joint velocity = gain * position error. Default of gz_ros2_control is 0.1, which tracks the 2F-140's mimic joints so softly that the finger linkage looks loose and a weld makes the fingers drift. 10 holds the linkage correct (tested with physics dart). 0 = leave the gz_ros2_control default)",
 
   "weld": true,
-  "_weld": "(sim) true | false  (sim only: one Gazebo DetachableJoint per cube so the experiment can attach a cube to the gripper and release it; the launch detaches all cubes right after the robot is spawned)"
+  "_weld": "(sim) true | false  (sim only: one Gazebo DetachableJoint per cube so the experiment can attach a cube to the gripper and release it; the launch detaches all cubes right after the robot is spawned)",
+
+  "calibration": {"0 0": {"offset_mm": [0.0, 0.0, 0.0], "center": [0.85, 0.21, -0.057]}, "1 0": {"offset_mm": [0.0, 0.0, 0.0], "center": [0.85, 0.12, -0.057]}, "2 0": {"offset_mm": [0.0, 0.0, 0.0], "center": [0.85, 0.03, -0.057]}, "6 0": {"offset_mm": [0.0, 0.0, 2.0], "center": [0.85, -0.33, -0.055]}},
+  "_calibration": "cube centres set by hand with gr_blocks_ros.calibrate: \"COLUMN ROW\" -> offset_mm (from the code's cell centre, base_link x y z) and center (m)"
 }

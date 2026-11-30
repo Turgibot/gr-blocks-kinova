@@ -28,7 +28,8 @@ ROWS = 9
 # (column 3 at y = +0.09, 4 at y = 0, 5 at y = -0.09, so column c is at y = 0.09 * (4 - c)): a 4.5 cm gap between columns. The base stands on a
 # RAMP_HEIGHT riser, so the table top is z = TABLE_Z (-0.058) in base_link; a cube is 0.045 m high and the cubes of a tower
 # are 0.0455 m apart (0.0005 m gap), the first centre FIRST_CUBE_Z = 0.023 above the table top.
-RAMP_HEIGHT = 0.058  # m, the riser plate under the robot base (worlds/blocks_world_long.sdf model `ramp`)
+RAMP_HEIGHT = 0.058  # m, the riser plate under the robot base (worlds/blocks_world_long.sdf model `ramp`); the real arm's is
+                     # "ramp_height" in gr_blocks.json (Experiment ramp_height): TABLE_Z, TABLE_CENTER and RAMP_SIZE are the sim's
 TABLE_Z = -RAMP_HEIGHT  # m, the table top in base_link
 TOWER_X = 0.85  # was 1.0: at x >= 0.9 columns 0 and 8 (y = +-0.48) are out of reach at rows 0-1 (IK, 15 deg approach)
 COLUMN_SPACING = 0.09  # m, cube 0.045 + gap 0.045
@@ -145,17 +146,27 @@ def load_config():
 
 
 class Experiment:
-    def __init__(self, arm, towers=TOWERS, free_play=False):
+    def __init__(self, arm, towers=TOWERS, free_play=False, ramp_height=RAMP_HEIGHT, columns=COLUMNS,
+                 table_size=TABLE_SIZE[:2], table_center=TABLE_CENTER[:2], columns_y=0.0):
         """arm: the GrArm that plays (make_arm builds the one for the mode in gr_blocks.json).
         towers: the starting towers, ((column, letters bottom to top), ...); the sim's must be TOWERS (its world's cubes).
-        free_play: no word and no score, only the moves the user types (e.g. the real arm with a few cubes)."""
+        free_play: no word and no score, only the moves the user types (e.g. the real arm with a few cubes).
+        ramp_height: m, the riser under the base: the table top is that far below base_link (cube heights, MoveIt boxes).
+        columns: how many columns, COLUMN_SPACING apart and centred on y = columns_y (m, base_link; 0 = straight ahead).
+        table_size, table_center: (x, y) of the table top in base_link (m), for the MoveIt table box."""
+        self._columns = columns
+        self._table_size = (table_size[0], table_size[1], TABLE_SIZE[2])
+        self._table_center_xy = tuple(table_center)
         self._towers = towers
         self._free_play = free_play
+        self._ramp_height = ramp_height
+        self._table_z = -ramp_height  # the table top in base_link (TABLE_Z in the sim)
         self._db = None  # db[column][row], see _reset_board
         self._reset_board()
         # positions[column][row] = (x, y, z) of the centre of a cube at that cell, in base_link (not joint angles)
-        self._positions = [[(TOWER_X, COLUMN_SPACING * (4 - column), TABLE_Z + FIRST_CUBE_Z + ROW_SPACING * row)
-                            for row in range(ROWS)] for column in range(COLUMNS)]
+        # column c at y = columns_y + COLUMN_SPACING * ((columns - 1) / 2 - c): 9 columns -> 4 - c (the sim's), 7 -> 3 - c
+        self._positions = [[(TOWER_X, columns_y + COLUMN_SPACING * ((columns - 1) / 2 - column), self._table_z + FIRST_CUBE_Z + ROW_SPACING * row)
+                            for row in range(ROWS)] for column in range(columns)]
         self._observe_pose = None  # (position, quaternion) of end_effector_link at observe, recorded in start()
         self._vocabulary = load_vocabulary()
         self._word = None  # chosen in start()
@@ -165,8 +176,10 @@ class Experiment:
     def _add_table(self):
         """Put the table and the riser under the base into MoveIt's planning scene as collision boxes (see TABLE_CENTER),
         so no move goes through them."""
-        self._arm.add_collision_boxes([("table", TABLE_SIZE, TABLE_CENTER),
-                                       ("ramp", RAMP_SIZE, (0.0, 0.0, -RAMP_HEIGHT / 2 - TABLE_GAP))])
+        table_center = (*self._table_center_xy, self._table_z - self._table_size[2] / 2)
+        ramp_size = (RAMP_SIZE[0], RAMP_SIZE[1], self._ramp_height)
+        self._arm.add_collision_boxes([("table", self._table_size, table_center),
+                                       ("ramp", ramp_size, (0.0, 0.0, -self._ramp_height / 2 - TABLE_GAP))])
 
     def _go_observe(self):
         """Every move starts and ends here: the arm at the `observe` pose (config/poses.json), the gripper open to OPEN_MM.
@@ -190,7 +203,7 @@ class Experiment:
         """The db as the starting towers (TOWERS: those of worlds/blocks_world_long.sdf), bottom to top. Columns count from the
         left as the robot sees the table (the robot faces +x, so its left is +y): column 3 is the tower at y = +0.09, 4 at
         y = 0, 5 at y = -0.09."""
-        self._db = [[None] * ROWS for _ in range(COLUMNS)]
+        self._db = [[None] * ROWS for _ in range(self._columns)]
         for column, tower in self._towers:
             for row, letter in enumerate(tower):
                 self._db[column][row] = letter
@@ -256,9 +269,9 @@ class Experiment:
     def show_board(self):
         """Print the db: row 0 (the table) at the bottom, columns 0..8 from the left."""
         for row in range(ROWS - 1, -1, -1):
-            print(f"{row} | " + " ".join(self._db[column][row] or "." for column in range(COLUMNS)))
-        print("    " + "-" * (2 * COLUMNS - 1))
-        print("    " + " ".join(str(column) for column in range(COLUMNS)))
+            print(f"{row} | " + " ".join(self._db[column][row] or "." for column in range(self._columns)))
+        print("    " + "-" * (2 * self._columns - 1))
+        print("    " + " ".join(str(column) for column in range(self._columns)))
 
     def ask_move(self):
         """Ask the user for a move as "SRC DEST" columns (e.g. "3 0"); returns (src_column, dest_column), or None on Esc."""
@@ -269,11 +282,11 @@ class Experiment:
             parts = line.split()
             try:
                 src, dest = int(parts[0]), int(parts[1])
-                if len(parts) == 2 and 0 <= src < COLUMNS and 0 <= dest < COLUMNS:
+                if len(parts) == 2 and 0 <= src < self._columns and 0 <= dest < self._columns:
                     return src, dest
             except (IndexError, ValueError):
                 pass
-            print(f"expected: two columns 0-{COLUMNS - 1}, e.g. 3 0")
+            print(f"expected: two columns 0-{self._columns - 1}, e.g. 3 0")
 
     def is_done(self):
         """True when the word is created in one of the columns.
@@ -285,7 +298,7 @@ class Experiment:
         if self._free_play:
             return False
         letters = list(reversed(self._word))
-        return any(self._db[column][: len(letters)] == letters for column in range(COLUMNS))
+        return any(self._db[column][: len(letters)] == letters for column in range(self._columns))
 
     def _height(self, column):
         """Number of cubes in a column."""
@@ -338,8 +351,8 @@ class Experiment:
         """z of the top of `column`'s stack (TABLE_Z when it is empty); skip_top: without its top cube (the one held)."""
         height = self._height(column) - (1 if skip_top else 0)
         if height <= 0:
-            return TABLE_Z
-        return TABLE_Z + FIRST_CUBE_Z + CUBE_SIZE / 2 + ROW_SPACING * (height - 1)
+            return self._table_z
+        return self._table_z + FIRST_CUBE_Z + CUBE_SIZE / 2 + ROW_SPACING * (height - 1)
 
     @staticmethod
     def _transit_profile(y_src, y_dest, columns):
@@ -443,7 +456,7 @@ class Experiment:
             # clearance reach (0.115, see _transit_profile) those neighbours are also within 5 cm of the path near its ends
             low, high = sorted((src_column, dest_column))
             columns = [(self._positions[c][0][1], self._top_z(c, skip_top=c == src_column) + TRANSIT_CLEARANCE + CUBE_SIZE / 2)
-                       for c in range(max(0, low - 1), min(COLUMNS - 1, high + 1) + 1)]
+                       for c in range(max(0, low - 1), min(self._columns - 1, high + 1) + 1)]
             grip = position - cube  # end effector relative to the held cube's centre: constant while it is held
             aim = self._grip_offset(approach)  # the aim goes through the grip point, so the gripper keeps the grasp's pitch
             for y, z in self._transit_profile(cube[1], dest[1], columns):
@@ -476,15 +489,21 @@ class Experiment:
             raise
 
 
+def make_experiment(cfg):
+    """The Experiment for gr_blocks.json `cfg`: in real mode with its "towers", "free_play", "ramp_height", "columns",
+    "columns_y", "table_size" and "table_center"; the sim's are its world's (TOWERS, RAMP_HEIGHT, COLUMNS, TABLE_SIZE, TABLE_CENTER)."""
+    if cfg.get("mode") == "real":
+        towers = tuple((int(column), letters) for column, letters in cfg.get("towers", {}).items()) or TOWERS
+        return Experiment(make_arm(cfg), towers, cfg.get("free_play", False), cfg.get("ramp_height", RAMP_HEIGHT),
+                          cfg.get("columns", COLUMNS), cfg.get("table_size", TABLE_SIZE[:2]),
+                          cfg.get("table_center", TABLE_CENTER[:2]), cfg.get("columns_y", 0.0))
+    return Experiment(make_arm(cfg))
+
+
 def main():
     """python3 -m gr_blocks_ros.experiment   (the sim must be running, see docs/HANDOFF_SESSION4.md)"""
     rclpy.init()
-    cfg = load_config()
-    if cfg.get("mode") == "real":  # the sim's cubes are its world's: always TOWERS
-        towers = tuple((int(column), letters) for column, letters in cfg.get("towers", {}).items()) or TOWERS
-        experiment = Experiment(make_arm(cfg), towers, cfg.get("free_play", False))
-    else:
-        experiment = Experiment(make_arm(cfg))
+    experiment = make_experiment(load_config())
     try:
         if experiment.start() is None:  # Esc
             return
