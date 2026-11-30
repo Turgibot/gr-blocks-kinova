@@ -68,6 +68,10 @@ DIAGONAL_PITCH = np.radians(15.0)
 # solution in the arm's usual configuration, so MoveIt answers with another one 3-4.6 rad away and the arm swings ("4 3" after
 # "4 5", "4 5"); tilted, the same moves stay within 0.56 rad.
 TILT_MAX_ROW = 1
+# A tilted grasp holds the cube this far above its centre (z): at the cube width (45 mm, the real fingers stop on the cube) the
+# pads' lower corners reach below the cube's bottom and, at row 0, 0.5 mm into the table as the cube is set down ("3 0").
+# The aim (and the straight lines) then go through this raised point instead of the cube centre: the gripper keeps its pitch.
+TILT_GRASP_RAISE = 0.006  # m
 
 # The table and the riser for MoveIt (worlds/blocks_world_long.sdf: table centre (0.5, 0, 0.15) in the world, 1.5 x 1.0 x 0.3 m;
 # base_link is at world z = 0.30 + RAMP_HEIGHT, so the table top is z = TABLE_Z in base_link). The riser (RAMP_SIZE, centred
@@ -280,14 +284,20 @@ class Experiment:
         return np.array([np.cos(DIAGONAL_PITCH), 0.0, -np.sin(DIAGONAL_PITCH)])
 
     @staticmethod
+    def _grip_offset(approach):
+        """Where the grasp holds the cube, relative to its centre: TILT_GRASP_RAISE up for a tilted approach, else the centre."""
+        return np.array([0.0, 0.0, TILT_GRASP_RAISE if approach[2] != 0 else 0.0])
+
+    @staticmethod
     def _grasp_position(cube, approach):
-        """End effector position that puts the pad frame where the approach line through the cube centre enters the cube.
+        """End effector position that puts the pad frame where the approach line through the grip point (the cube centre,
+        raised by _grip_offset when tilted) enters the cube.
 
         Horizontal: the front face, CUBE_SIZE / 2 before the centre. Tilted by p <= 45 deg: still the front face,
-        CUBE_SIZE / 2 / cos(p) before the centre (at 45 deg the top-front edge).
+        CUBE_SIZE / 2 / cos(p) before the grip point (at 45 deg and no raise, the top-front edge).
         """
         depth = (CUBE_SIZE / 2) / max(abs(approach[0]), abs(approach[2]))
-        return np.asarray(cube, float) - approach * (depth + TCP_OFFSET)
+        return np.asarray(cube, float) + Experiment._grip_offset(approach) - approach * (depth + TCP_OFFSET)
 
     def _reach(self, cube, approach):
         """From observe: open the gripper and point at `cube` (x, y, z, the centre of a cube cell) along `approach`, reaching
@@ -300,7 +310,8 @@ class Experiment:
         cube = np.asarray(cube, float)
         position = self._grasp_position(cube, approach)
         gripper = self._arm.move_gripper_dist(OPEN_MM, GRIPPER_OPEN_FRACTION * TARGET_DURATION)
-        arm = self._arm.move_ik(position, target=cube, pointing=True, align=True, duration=TARGET_DURATION)
+        arm = self._arm.move_ik(position, target=cube + self._grip_offset(approach), pointing=True, align=True,
+                                duration=TARGET_DURATION)
         arm.wait()
         gripper.wait()
         return position
@@ -416,18 +427,19 @@ class Experiment:
             columns = [(self._positions[c][0][1], self._top_z(c, skip_top=c == src_column) + TRANSIT_CLEARANCE + CUBE_SIZE / 2)
                        for c in range(max(0, low - 1), min(COLUMNS - 1, high + 1) + 1)]
             grip = position - cube  # end effector relative to the held cube's centre: constant while it is held
+            aim = self._grip_offset(approach)  # the aim goes through the grip point, so the gripper keeps the grasp's pitch
             for y, z in self._transit_profile(cube[1], dest[1], columns):
                 point = np.array([cube[0], y, z])
-                self._straight(point + grip, point)  # the first corner is straight above the source: the lift
+                self._straight(point + grip, point + aim)  # the first corner is straight above the source: the lift
             above = np.array([0.0, 0.0, PLACE_CLEARANCE])  # straight down to just above the place, then set it down slowly
-            self._straight(ee + above, dest + above)
-            self._straight(ee, dest, duration=PLACE_LOWER_DURATION)  # lower it onto the stack (or the table)
+            self._straight(ee + above, dest + above + aim)
+            self._straight(ee, dest + aim, duration=PLACE_LOWER_DURATION)  # lower it onto the stack (or the table)
             self._arm.release(letter, OPEN_MM, GRIPPER_OPEN_FRACTION * TARGET_DURATION)  # the cube stays on the stack, the gripper opens
             self._db[src_column][pick_row] = None  # the cube is now on top of the destination stack
             self._db[dest_column][place_row] = letter
             self._moves += 1  # a pick and place is done once the cube is on its new place
             retreat = -RETREAT_M * approach  # back out the way the gripper came in (up the diagonal, or along -x) before observe
-            self._arm.move_ik(ee + retreat, target=dest + retreat, pointing=True, straight=True, duration=RETREAT_DURATION).wait()
+            self._arm.move_ik(ee + retreat, target=dest + retreat + aim, pointing=True, straight=True, duration=RETREAT_DURATION).wait()
             self._return_to_observe()
         except RuntimeError:
             try:

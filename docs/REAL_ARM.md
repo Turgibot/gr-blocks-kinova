@@ -104,9 +104,10 @@ python3 -m gr_blocks_ros.experiment
 Every move you plan to make for real should pass here first. On fake hardware the fingers close past the cube (there is
 no cube to stop them), so they sit more closed than on the real arm.
 
-Known problem (2026-11-25): move `3 0` (top of the left tower to the table, tilted grasp) fails on fake hardware with
-"straight line only 67% feasible", also when the fingers stop at the cube width (45 mm). It passes with the fingers at
-52 mm, the sim's grasp. Not yet known which straight segment and which links collide; table moves are not ready.
+Fixed (2026-11-30): move `3 0` (top of the left tower to the table, tilted grasp) failed on fake hardware with
+"straight line only 67% feasible": with the fingers at the cube width (45 mm) the pads' lower corners reached 0-0.5 mm into
+the table as the cube was set down. A tilted grasp now holds the cube `TILT_GRASP_RAISE` (6 mm) above its centre
+(`experiment.py`), which leaves 6-6.5 mm between the pads and the table at row 0.
 
 ## First real run
 
