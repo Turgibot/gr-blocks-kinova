@@ -17,9 +17,11 @@ _PAD_THICKNESS_MM = 7.5  # pad collision box along its normal (URDF)
 MODEL_TABLE = (_MODEL_ANGLE, tuple(g - _PAD_THICKNESS_MM for g in _MODEL_FRAME_GAP_MM))
 MODEL_MAX = 0.7  # rad, upper limit of finger_joint in the URDF
 
-# driver value -> gap. NOT MEASURED: a nominal straight line (0 % = 140 mm open, 100 % = closed). Replace with measured
-# (driver value, gap) pairs from the real gripper (docs/REAL_ARM.md, measurement 1); keep the values rising.
-DRIVER_TABLE = ((0.0, 0.81), (140.0, 0.0))
+# driver value -> gap, measured on the real 2F-140 on 2026-11-25 (docs/REAL_ARM.md, measurement 1): finger_joint as the driver
+# reported it on /joint_state_broadcaster/joint_states after commanding 0.0, 0.1, ... 0.7, and the caliper gap between the pads'
+# contact faces. Commanding 0.7 stalls at 0.634 with the pads touching: the gripper is closed there, not at 0.81.
+DRIVER_TABLE = ((0.0032, 0.0992, 0.1985, 0.2977, 0.3970, 0.4994, 0.5987, 0.6339),
+                (140.0, 120.0, 98.0, 75.0, 50.0, 26.0, 2.0, 0.0))
 
 
 def angle_to_mm(angle, table):
