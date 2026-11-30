@@ -16,6 +16,12 @@ from gr_blocks_ros.gripper import MODEL_TABLE
 WORLD = "blocks_world"  # Gazebo world name
 CLOSE_MARGIN_MM = 7.0  # gripper opening when closed on a cube: the cube width + this (the weld holds the cube, not the fingers)
 CLOSE_DURATION = 1.0  # s, closing the gripper on the cube
+# The sim's finger_joint jams at its 0.7 rad limit: closed that far (or close enough to overshoot to it, 0.66 and 0.68
+# did) it stays at 0.700 under every later open command until an arm move shakes it free, while the gripper handles
+# report success (measured 2026-11-30, see this commit). The start-up's "close" (needed on
+# the real arm, folded at Retract) then left the sim's gripper closed for the first moves. Commands are capped here; at
+# 0.6 rad (23 mm) it overshot to 0.655 at most and opened every time. Grasps close to about 0.5 rad.
+MAX_ANGLE = 0.6  # rad
 
 
 class SimGrArm(GrArm):
@@ -41,6 +47,7 @@ class SimGrArm(GrArm):
         """
         if duration <= 0:
             raise ValueError(f"duration must be > 0, got {duration}")
+        angle = min(angle, MAX_ANGLE)  # see MAX_ANGLE
         if not self._gripper.wait_for_server(timeout_sec=10.0):
             raise RuntimeError("no /robotiq_gripper_controller/gripper_cmd: is the sim running in this ROS_DOMAIN_ID?")
         deadline = time.monotonic() + 5.0
