@@ -14,11 +14,16 @@ a shared file.
 ## Make one
 
 ```
-cp -r gr_blocks/gr_blocks_ros/experiments/_template gr_blocks/gr_blocks_ros/experiments/my_experiment
+scripts/new_experiment.sh                     # asks for a name, creates experiments/<name>/ with quick-start files
+scripts/new_experiment.sh my_experiment       # or give the name
 scripts/run_sim.sh my_experiment              # Gazebo
 scripts/run_real.sh my_experiment             # the real arm
 scripts/run_sim.sh my_experiment gui=false    # any config value, for this run only
 ```
+
+The new folder runs as it is (free play until a goal in its json holds). For a fuller example (another table, 40 mm
+cubes, symbols, rotated cubes) copy `_template` instead: `cp -r gr_blocks/gr_blocks_ros/experiments/_template
+gr_blocks/gr_blocks_ros/experiments/my_experiment`.
 
 A folder holds:
 
