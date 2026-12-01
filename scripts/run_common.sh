@@ -1,6 +1,6 @@
 # Shared by run_sim.sh, run_real.sh, run_demo.sh and run_calibrate.sh (sourced, not run).
 #
-# An experiment is a folder experiments/<name>/ (experiment.py, experiment.json with only the values it changes). A
+# An experiment is a folder gr_blocks/gr_blocks_ros/experiments/<name>/ (experiment.py, experiment.json with only the values it changes). A
 # run resolves gr_blocks/config/gr_blocks.json + the experiment's json + the run's overrides into one config file in
 # its own run folder ($LOG_DIR/<label>_<time>/resolved.json); the launch and the experiment both read that file, and
 # the launch's generated files (world, textures) go next to it. No source file is changed.
@@ -16,7 +16,7 @@ READY_TIMEOUT=240  # s, launch start-up (Gazebo + controllers + move_group)
 EXP_DIR=
 OVERRIDES=()
 
-# parse_args DEFAULT_EXPERIMENT "$@": the first argument names the experiment (a folder, or a name under experiments/)
+# parse_args DEFAULT_EXPERIMENT "$@": the first argument names the experiment (a folder, or a name under gr_blocks/gr_blocks_ros/experiments/)
 # unless it is key=value; the rest are overrides (key=value, dotted keys for nested values). Sets EXP_DIR, OVERRIDES.
 parse_args() {
     local default=$1; shift
@@ -24,8 +24,8 @@ parse_args() {
     if [ $# -gt 0 ] && [[ "$1" != *=* ]]; then name=$1; shift; fi
     if [ -n "$name" ]; then
         if [ -d "$name" ]; then EXP_DIR=$(cd "$name" && pwd)
-        elif [ -d "$REPO/experiments/$name" ]; then EXP_DIR=$REPO/experiments/$name
-        else echo "no experiment folder $name (nor $REPO/experiments/$name)"; exit 1; fi
+        elif [ -d "$REPO/gr_blocks/gr_blocks_ros/experiments/$name" ]; then EXP_DIR=$REPO/gr_blocks/gr_blocks_ros/experiments/$name
+        else echo "no experiment folder $name (nor $REPO/gr_blocks/gr_blocks_ros/experiments/$name)"; exit 1; fi
     fi
     OVERRIDES=("$@")
 }

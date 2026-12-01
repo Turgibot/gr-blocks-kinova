@@ -1,6 +1,6 @@
 #!/bin/bash
 # An experiment on the real Gen3:  scripts/run_real.sh [EXPERIMENT] [key=value ...]
-#   EXPERIMENT  a folder, or a name under experiments/ (default word_game)
+#   EXPERIMENT  a folder, or a name under gr_blocks/gr_blocks_ros/experiments/ (default word_game)
 #   key=value   config values for this run only
 # The run's config: gr_blocks.json + the experiment's json + mode real on the real hardware, MoveIt on, RViz off + yours.
 # Rebuilds, starts gr_blocks.launch.py in the background (Kortex driver, controllers, move_group) and runs the

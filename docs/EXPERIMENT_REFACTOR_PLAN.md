@@ -14,7 +14,7 @@ harm another. Its json holds only the values it changes; everything else comes f
 | Cube positions | Free poses `(x, y, z, yaw)`: the next experiment adds vision (exact position and orientation). The grid becomes an optional layout |
 | Arm position | `(x, y)` on the table. The ramp (riser) the base sits on is kept and moves with the arm |
 | Cube size | One size per experiment (`cube.size`). A sub-experiment that changes it overrides the size and adjusts the arm functions itself |
-| Where experiments live | `experiments/<name>/` at the repo root, one folder each |
+| Where experiments live | `gr_blocks/gr_blocks_ros/experiments/<name>/`, one folder each (moved from the repo root on request) |
 | MoveIt collisions | The cubes are added to MoveIt's planning scene as collision boxes (step 7) |
 
 ## What exists today (and what blocks sub-experiments)
@@ -175,7 +175,7 @@ Tests run on ROS domains other than 78 (78 drives the real arm), on domains chec
 
 All ten steps are done on `refactor/experiment-class`; nothing is pushed. Commits, oldest first: the plan + config.py;
 geometry from the config; cubes with ids; per-face visuals + board + launch `config:=`; a sim gripper fix; the base
-class + experiments + MoveIt cubes; the scripts. A collaborator's guide is `experiments/README.md`.
+class + experiments + MoveIt cubes; the scripts. A collaborator's guide is `gr_blocks/gr_blocks_ros/experiments/README.md`.
 
 Verified:
 - `python3 -m pytest gr_blocks/test`: 97 tests. `test_regression.py` compares with `test/baseline.json`, made at

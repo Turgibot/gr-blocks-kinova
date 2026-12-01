@@ -1,5 +1,5 @@
 #!/bin/bash
-# Demo on the real Gen3: the arm builds a word by itself (experiments/word_demo).
+# Demo on the real Gen3: the arm builds a word by itself (gr_blocks/gr_blocks_ros/experiments/word_demo).
 #   scripts/run_demo.sh [WORD] [key=value ...]     (default GUY)
 # The same as scripts/run_real.sh word_demo custom.word=WORD. Esc (or Ctrl+C) stops everything.
 source "$(dirname "$0")/run_common.sh"

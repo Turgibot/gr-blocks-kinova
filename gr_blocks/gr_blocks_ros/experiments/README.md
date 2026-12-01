@@ -14,7 +14,7 @@ a shared file.
 ## Make one
 
 ```
-cp -r experiments/_template experiments/my_experiment
+cp -r gr_blocks/gr_blocks_ros/experiments/_template gr_blocks/gr_blocks_ros/experiments/my_experiment
 scripts/run_sim.sh my_experiment              # Gazebo
 scripts/run_real.sh my_experiment             # the real arm
 scripts/run_sim.sh my_experiment gui=false    # any config value, for this run only

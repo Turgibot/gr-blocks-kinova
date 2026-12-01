@@ -1,4 +1,4 @@
-"""The experiment folders (experiments/*): their configs resolve, their classes load, and whole runs with a FakeArm and
+"""The experiment folders (gr_blocks_ros/experiments/*): their configs resolve, their classes load, and whole runs with a FakeArm and
 typed input behave (word_game builds HER with the score, word_demo plans and builds a word, _template ends at its goal).
 Needs ROS sourced and the package built (installed data: poses.json, blockworld.json); nothing is started."""
 import io
@@ -22,7 +22,7 @@ from gr_blocks_ros.textures import face_textures  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 PARENT = os.path.join(REPO, "gr_blocks", "config", "gr_blocks.json")
-EXPERIMENTS = os.path.join(REPO, "experiments")
+EXPERIMENTS = os.path.join(REPO, "gr_blocks", "gr_blocks_ros", "experiments")
 FOLDERS = sorted(d for d in os.listdir(EXPERIMENTS) if os.path.isdir(os.path.join(EXPERIMENTS, d)))
 
 

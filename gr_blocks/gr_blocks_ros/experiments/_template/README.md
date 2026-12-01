@@ -1,6 +1,6 @@
 # _template
 
-Copy this folder to start an experiment: `cp -r experiments/_template experiments/my_experiment`, then edit its
+Copy this folder to start an experiment: `cp -r gr_blocks/gr_blocks_ros/experiments/_template gr_blocks/gr_blocks_ros/experiments/my_experiment`, then edit its
 `experiment.json` (only the values you change) and `experiment.py` (only the hooks you change). Run it with
 `scripts/run_sim.sh my_experiment` (or `run_real.sh`).
 
