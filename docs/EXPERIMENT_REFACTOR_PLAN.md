@@ -43,7 +43,7 @@ gr_blocks/gr_blocks_ros/
   experiment_loader.py NEW  imports experiments/<dir>/experiment.py by path, finds the Experiment subclass
   geometry.py          EDIT table, ramp, arm position, grid layout from the config
   world.py             EDIT cubes by id, per-face visuals, colour
-  experiment.py        EDIT thin entry point: python3 -m gr_blocks_ros.experiment --config R --experiment DIR
+  experiment.py        EDIT thin entry point: python3 -m gr_blocks_ros.experiments.experiment --config R --experiment DIR
 experiments/
   word_game/           today's game (the default and the no-regression reference)
     experiment.py      class WordGame(Experiment)
@@ -146,7 +146,7 @@ class Experiment:
 `scripts/run_sim.sh [EXPERIMENT_DIR] [key=value ...]` (default `experiments/word_game`; same for run_real, run_demo,
 run_calibrate). `run_common.sh` stops editing the source json: it resolves the config into the run folder, then
 `ros2 launch gr_blocks_ros gr_blocks.launch.py config:=<resolved.json>` and
-`python3 -m gr_blocks_ros.experiment --config <resolved.json> --experiment DIR`. Without `config:=` the launch reads
+`python3 -m gr_blocks_ros.experiments.experiment --config <resolved.json> --experiment DIR`. Without `config:=` the launch reads
 the installed json as today.
 
 ## Steps (one commit each, each verified before the next)
@@ -198,5 +198,5 @@ Found on the way:
   have pushed that cube. Places near the base (x 0.62 with the tilted approach) cannot return to observe in a straight
   line, with or without the cubes in MoveIt (a reach limit, not new).
 - Not changed (needs your OK, outside the approved files): `package.xml` should declare `python3-pil` (textures.py);
-  `docs/REAL_ARM.md`'s dry run (`python3 -m gr_blocks_ros.experiment` without arguments) now runs the base class (free
+  `docs/REAL_ARM.md`'s dry run (`python3 -m gr_blocks_ros.experiments.experiment` without arguments) now runs the base class (free
   play) with the installed json, not the word game.

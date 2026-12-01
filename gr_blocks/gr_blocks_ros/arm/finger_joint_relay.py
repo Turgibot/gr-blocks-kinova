@@ -10,7 +10,7 @@ import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 
-from gr_blocks_ros.gripper import driver_to_model
+from gr_blocks_ros.arm.gripper import driver_to_model
 
 SOURCE = "/joint_state_broadcaster/joint_states"
 FINGER = "finger_joint"

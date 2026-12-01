@@ -1,6 +1,6 @@
 """Run an experiment (gr_blocks.launch.py must be running; scripts/run_sim.sh and run_real.sh do both):
 
-    python3 -m gr_blocks_ros.experiment [--config RESOLVED.json] [--experiment DIR] [key=value ...]
+    python3 -m gr_blocks_ros.experiments.experiment [--config RESOLVED.json] [--experiment DIR] [key=value ...]
 
 --config      a resolved config (gr_blocks_ros.config; the one the launch got). Without it the config is resolved here:
               the installed gr_blocks.json + DIR/experiment.json + the overrides.
@@ -8,7 +8,7 @@
 key=value     overrides on top (dotted keys for nested values).
 
 The experiment's class comes from DIR/experiment.py (experiment_loader); it gets the arm of the config's mode (make_arm)
-and runs (Experiment.run). The base class is gr_blocks_ros.experiment_base.Experiment.
+and runs (Experiment.run). The base class is gr_blocks_ros.experiments.experiment_base.Experiment.
 """
 import argparse
 import sys
@@ -40,8 +40,8 @@ def main(argv=None):
         print(f"config: {error}", file=sys.stderr)
         return 1
     import rclpy
-    from gr_blocks_ros.experiment_loader import load_class
-    from gr_blocks_ros.gr_arm import make_arm
+    from gr_blocks_ros.experiments.experiment_loader import load_class
+    from gr_blocks_ros.arm.gr_arm import make_arm
     cls = load_class(experiment_dir)
     print(f"experiment: {cls.__name__} ({experiment_dir or 'the base class'}), mode {cfg['mode']}", flush=True)
     rclpy.init()

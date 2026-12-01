@@ -12,7 +12,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 
-from gr_blocks_ros.experiment_base import Experiment, read_line
+from gr_blocks_ros.experiments.experiment_base import Experiment, read_line
 
 
 def load_vocabulary():

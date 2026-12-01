@@ -1,6 +1,6 @@
 """Manual calibration of the cube cells (gr_blocks.launch.py running):
 
-    python3 -m gr_blocks_ros.calibrate [--config RESOLVED.json] [--experiment DIR] [--json PATH] [key=value ...]
+    python3 -m gr_blocks_ros.tools.calibrate [--config RESOLVED.json] [--experiment DIR] [--json PATH] [key=value ...]
 
 Asks for a cell "COLUMN ROW" (0 0 = the table cell at the far left). The arm reaches it the way the experiment reaches a
 cube there (the base Experiment: same approach, tilted for low cells, gripper open), then takes jog commands:
@@ -21,8 +21,8 @@ import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 
-from gr_blocks_ros import experiment as entry
-from gr_blocks_ros.experiment_base import Experiment, read_line
+from gr_blocks_ros.experiments import experiment as entry
+from gr_blocks_ros.experiments.experiment_base import Experiment, read_line
 
 JOG_MM = 2.0  # default step
 JOG_MIN_MM, JOG_MAX_MM = 1.0, 50.0  # allowed range of a step typed after the axis
@@ -51,7 +51,7 @@ def write_calibration(path, cells, known=None):
     else:
         end = text.rstrip().rfind("}")
         body = text[:end].rstrip()
-        text = (body + (",\n\n  " if json.loads(text) else "\n  ") + line + ',\n  "_calibration": "cube centres set by hand with gr_blocks_ros.calibrate: '
+        text = (body + (",\n\n  " if json.loads(text) else "\n  ") + line + ',\n  "_calibration": "cube centres set by hand with gr_blocks_ros.tools.calibrate: '
                 '\\"COLUMN ROW\\" -> offset_mm (from the code\'s cell centre, base_link x y z) and center (m)"\n}\n')
     json.loads(text)  # still valid
     with open(path, "w") as f:
@@ -146,7 +146,7 @@ def main():
     path = args.json or (os.path.join(experiment_dir, "experiment.json") if experiment_dir else installed_json())
 
     rclpy.init()
-    from gr_blocks_ros.gr_arm import make_arm
+    from gr_blocks_ros.arm.gr_arm import make_arm
     e = Experiment(cfg, make_arm(cfg), experiment_dir)  # the base class: the cells, not the experiment's game
     try:
         e.setup(scene_cubes=False)  # the cubes on the table need not be where the config puts them

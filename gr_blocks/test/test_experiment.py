@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 from fake_arm import FakeArm  # noqa: E402
 from gr_blocks_ros import config  # noqa: E402
-from gr_blocks_ros.experiment_base import Experiment, Move, fold_yaw  # noqa: E402
+from gr_blocks_ros.experiments.experiment_base import Experiment, Move, fold_yaw  # noqa: E402
 
 CFG = config.resolve(parent=os.path.join(HERE, "..", "config", "gr_blocks.json"))
 

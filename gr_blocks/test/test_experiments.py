@@ -12,18 +12,19 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 from fake_arm import FakeArm  # noqa: E402
 from gr_blocks_ros import config  # noqa: E402
-from gr_blocks_ros.board import start_poses  # noqa: E402
-from gr_blocks_ros.cube import cubes  # noqa: E402
-from gr_blocks_ros.experiment import load  # noqa: E402
-from gr_blocks_ros.experiment_base import Experiment  # noqa: E402
-from gr_blocks_ros.experiment_loader import load_class  # noqa: E402
-from gr_blocks_ros.geometry import Geometry  # noqa: E402
-from gr_blocks_ros.textures import face_textures  # noqa: E402
+from gr_blocks_ros.cubes.board import start_poses  # noqa: E402
+from gr_blocks_ros.cubes.cube import cubes  # noqa: E402
+from gr_blocks_ros.experiments.experiment import load  # noqa: E402
+from gr_blocks_ros.experiments.experiment_base import Experiment  # noqa: E402
+from gr_blocks_ros.experiments.experiment_loader import load_class  # noqa: E402
+from gr_blocks_ros.cubes.geometry import Geometry  # noqa: E402
+from gr_blocks_ros.cubes.textures import face_textures  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 PARENT = os.path.join(REPO, "gr_blocks", "config", "gr_blocks.json")
 EXPERIMENTS = os.path.join(REPO, "gr_blocks", "gr_blocks_ros", "experiments")
-FOLDERS = sorted(d for d in os.listdir(EXPERIMENTS) if os.path.isdir(os.path.join(EXPERIMENTS, d)))
+FOLDERS = sorted(d for d in os.listdir(EXPERIMENTS)
+                 if os.path.isdir(os.path.join(EXPERIMENTS, d)) and not d.startswith("__"))  # not __pycache__
 
 
 def run(folder, typed, *overrides, mode="sim"):
@@ -58,17 +59,17 @@ def test_config_cubes_poses(folder, mode, tmp_path):
 
 def test_loader(tmp_path):
     assert load_class(None) is Experiment and load_class(str(tmp_path)) is Experiment  # no experiment.py
-    (tmp_path / "experiment.py").write_text("from gr_blocks_ros.experiment_base import Experiment\n"
+    (tmp_path / "experiment.py").write_text("from gr_blocks_ros.experiments.experiment_base import Experiment\n"
                                             "class A(Experiment): pass\nclass B(A): pass\n")
     with pytest.raises(TypeError, match="expected one subclass"):
         load_class(str(tmp_path))
-    (tmp_path / "experiment.py").write_text("from gr_blocks_ros.experiment_base import Experiment\n"
+    (tmp_path / "experiment.py").write_text("from gr_blocks_ros.experiments.experiment_base import Experiment\n"
                                             "class A(Experiment): pass\nclass B(A): pass\nEXPERIMENT = B\n")
     assert load_class(str(tmp_path)).__name__ == "B"
     helper = tmp_path / "sub"
     helper.mkdir()
     (helper / "sub_helpers.py").write_text("VALUE = 3\n")
-    (helper / "experiment.py").write_text("from gr_blocks_ros.experiment_base import Experiment\nimport sub_helpers\n"
+    (helper / "experiment.py").write_text("from gr_blocks_ros.experiments.experiment_base import Experiment\nimport sub_helpers\n"
                                           "class C(Experiment):\n    VALUE = sub_helpers.VALUE\n")
     assert load_class(str(helper)).VALUE == 3
 

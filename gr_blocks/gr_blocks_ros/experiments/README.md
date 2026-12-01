@@ -1,7 +1,7 @@
 # Experiments
 
 An experiment is a folder here. It inherits everything from the base class `Experiment`
-(`gr_blocks/gr_blocks_ros/experiment_base.py`) and from the parent config (`gr_blocks/config/gr_blocks.json`), and
+(`gr_blocks/gr_blocks_ros/experiments/experiment_base.py`) and from the parent config (`gr_blocks/config/gr_blocks.json`), and
 changes only what it needs. One experiment cannot affect another: each has its own folder, and a run never writes to
 a shared file.
 
@@ -52,7 +52,7 @@ so `"towers": {"sim": {"2": "HER"}}` is three cubes H, E, R. Two cubes with the 
 ## The class, in short
 
 ```python
-from gr_blocks_ros.experiment_base import Experiment, Move
+from gr_blocks_ros.experiments.experiment_base import Experiment, Move
 
 class MyExperiment(Experiment):
     OPEN_MM = 65.0                       # motion constants are class attributes

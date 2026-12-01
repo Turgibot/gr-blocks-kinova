@@ -8,7 +8,7 @@ import os
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
-from gr_blocks_ros.cube import DEFAULT_COLOR, DEFAULT_TEXT_COLOR
+from gr_blocks_ros.cubes.cube import DEFAULT_COLOR, DEFAULT_TEXT_COLOR
 
 SIZE_PX = 256
 BAND_PX, FRAME_PX = 14, 6  # the band around the face, then the frame line inside it (as worlds/textures/*.png)

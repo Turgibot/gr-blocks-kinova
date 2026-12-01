@@ -35,9 +35,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from gr_blocks_ros.board import Board, start_poses
-from gr_blocks_ros.cube import cubes as config_cubes
-from gr_blocks_ros.geometry import Geometry
+from gr_blocks_ros.cubes.board import Board, start_poses
+from gr_blocks_ros.cubes.cube import cubes as config_cubes
+from gr_blocks_ros.cubes.geometry import Geometry
 
 
 def read_line(prompt):

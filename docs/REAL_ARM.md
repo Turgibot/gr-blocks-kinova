@@ -2,7 +2,7 @@
 
 The experiment runs on the real Gen3 + Robotiq 2F-140 with `"mode": "real"` in `gr_blocks/config/gr_blocks.json`.
 Some values in the code are still from the simulation, so the measurements below come first. Send the results back;
-they go into `gr_blocks_ros/gripper.py` (gripper) and `gr_blocks_ros/experiment.py` (geometry).
+they go into `gr_blocks_ros/arm/gripper.py` (gripper) and `gr_blocks_ros/experiment.py` (geometry).
 
 ## 0. Setup (every terminal)
 
@@ -99,7 +99,7 @@ to be marked (tape or a printed mat); a cube off its spot by more than ~1 cm is 
 After the numbers are in the code: `"use_fake_hardware": true`, `"moveit": true` (and `"rviz": true` to watch).
 ```
 ros2 launch gr_blocks_ros gr_blocks.launch.py
-python3 -m gr_blocks_ros.experiment
+python3 -m gr_blocks_ros.experiments.experiment
 ```
 Every move you plan to make for real should pass here first. On fake hardware the fingers close past the cube (there is
 no cube to stop them), so they sit more closed than on the real arm.

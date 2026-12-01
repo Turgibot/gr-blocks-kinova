@@ -82,5 +82,5 @@ start_launch() {
 }
 
 run_experiment() {
-    python3 -m gr_blocks_ros.experiment --config "$CONFIG"
+    python3 -m gr_blocks_ros.experiments.experiment --config "$CONFIG"
 }

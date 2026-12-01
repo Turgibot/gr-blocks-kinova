@@ -1,4 +1,4 @@
-"""Unit tests of gr_blocks_ros.board (no ROS): starting poses, stacks, facts, the grid view."""
+"""Unit tests of gr_blocks_ros.cubes.board (no ROS): starting poses, stacks, facts, the grid view."""
 import copy
 import json
 import math
@@ -11,8 +11,8 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 from gr_blocks_ros import config  # noqa: E402
-from gr_blocks_ros.board import Board, start_poses  # noqa: E402
-from gr_blocks_ros.geometry import Geometry  # noqa: E402
+from gr_blocks_ros.cubes.board import Board, start_poses  # noqa: E402
+from gr_blocks_ros.cubes.geometry import Geometry  # noqa: E402
 
 CFG = config.resolve(parent=os.path.join(HERE, "..", "config", "gr_blocks.json"))
 G = Geometry(CFG)

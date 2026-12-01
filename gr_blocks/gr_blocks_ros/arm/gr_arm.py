@@ -596,14 +596,14 @@ def make_arm(cfg):
     The subclass is imported here, so the real arm never needs the Gazebo Python modules."""
     mode = cfg.get("mode")
     if mode == "sim":
-        from gr_blocks_ros.cube import cube_ids
-        from gr_blocks_ros.geometry import Geometry
-        from gr_blocks_ros.sim_gr_arm import SimGrArm
+        from gr_blocks_ros.cubes.cube import cube_ids
+        from gr_blocks_ros.cubes.geometry import Geometry
+        from gr_blocks_ros.arm.sim_gr_arm import SimGrArm
         geometry = Geometry(cfg)
         return SimGrArm(cube_ids(cfg, "sim"), geometry.base_z_world, cube_mm=1000 * geometry.cube_size)  # the generated world's cubes
     if mode == "real":
-        from gr_blocks_ros.real_gr_arm import RealGrArm
-        from gr_blocks_ros.cube import cubes
+        from gr_blocks_ros.arm.real_gr_arm import RealGrArm
+        from gr_blocks_ros.cubes.cube import cubes
         labels = {i: c.label() for i, c in cubes(cfg, "real").items()}
         return RealGrArm(fake=cfg["use_fake_hardware"], cube_mm=1000 * float(cfg["cube"]["size"]), labels=labels)
     raise ValueError(f"unknown mode {mode!r} in gr_blocks.json (expected 'sim' or 'real')")

@@ -41,11 +41,11 @@ from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
-from gr_blocks_ros.board import start_poses
-from gr_blocks_ros.cube import cubes as config_cubes
-from gr_blocks_ros.geometry import Geometry
-from gr_blocks_ros.textures import face_textures
-from gr_blocks_ros.world import write_world
+from gr_blocks_ros.cubes.board import start_poses
+from gr_blocks_ros.cubes.cube import cubes as config_cubes
+from gr_blocks_ros.cubes.geometry import Geometry
+from gr_blocks_ros.cubes.textures import face_textures
+from gr_blocks_ros.cubes.world import write_world
 
 MOVEIT_PKG = "kinova_gen3_7dof_robotiq_2f_85_moveit_config"  # kinematics / OMPL / RViz layout only
 SRDF = "config/2f140/gen3_2f140.srdf"
@@ -356,7 +356,7 @@ def real_actions(cfg):
     a static TF world -> base_link, finger_joint_relay, and move_group (+ RViz) if "moveit". The sim-only keys of the json
     are not used.
 
-    The driver's finger_joint is not the URDF angle (gr_blocks_ros/gripper.py): joint_state_broadcaster publishes on its own
+    The driver's finger_joint is not the URDF angle (gr_blocks_ros/arm/gripper.py): joint_state_broadcaster publishes on its own
     topic and finger_joint_relay republishes /joint_states with finger_joint translated, for MoveIt, RViz and TF."""
     pkg, rel = REAL_CONTROLLERS_FILE
     controllers_file = controllers_with_local_joint_states(os.path.join(get_package_share_directory(pkg), rel))

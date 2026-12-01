@@ -21,7 +21,7 @@ setup(
     zip_safe=True,
     entry_points={
         "console_scripts": [
-            "finger_joint_relay = gr_blocks_ros.finger_joint_relay:main",
+            "finger_joint_relay = gr_blocks_ros.arm.finger_joint_relay:main",
         ],
     },
 )

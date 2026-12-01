@@ -16,9 +16,9 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
-from gr_blocks_ros.cube import FACES, parse_cube  # noqa: E402
-from gr_blocks_ros.textures import face_textures  # noqa: E402
-from gr_blocks_ros.world import cube_sdf  # noqa: E402
+from gr_blocks_ros.cubes.cube import FACES, parse_cube  # noqa: E402
+from gr_blocks_ros.cubes.textures import face_textures  # noqa: E402
+from gr_blocks_ros.cubes.world import cube_sdf  # noqa: E402
 
 SIZE = 0.045
 D = 0.12  # camera distance from the cube's centre

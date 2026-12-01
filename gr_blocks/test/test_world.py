@@ -9,9 +9,9 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-from gr_blocks_ros.cube import FACES, parse_cube  # noqa: E402
-from gr_blocks_ros.textures import face_textures  # noqa: E402
-from gr_blocks_ros.world import PLATE_AXES, PLATE_T, cube_sdf, plate_pose  # noqa: E402
+from gr_blocks_ros.cubes.cube import FACES, parse_cube  # noqa: E402
+from gr_blocks_ros.cubes.textures import face_textures  # noqa: E402
+from gr_blocks_ros.cubes.world import PLATE_AXES, PLATE_T, cube_sdf, plate_pose  # noqa: E402
 
 
 def rot(r, p, y):

@@ -1,11 +1,11 @@
-"""Unit tests of gr_blocks_ros.cube (no ROS)."""
+"""Unit tests of gr_blocks_ros.cubes.cube (no ROS)."""
 import os
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from gr_blocks_ros.cube import DEFAULT_COLOR, FACES, Face, cube_ids, cubes, parse_cube  # noqa: E402
+from gr_blocks_ros.cubes.cube import DEFAULT_COLOR, FACES, Face, cube_ids, cubes, parse_cube  # noqa: E402
 
 
 def cfg(towers=None, placed=None, table=None):

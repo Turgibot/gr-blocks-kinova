@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 
-from gr_blocks_ros.cube import cube_ids
+from gr_blocks_ros.cubes.cube import cube_ids
 
 LEVEL_TOLERANCE = 0.25  # of a cube's size: how far off a level a cube may sit and still count as resting there
 

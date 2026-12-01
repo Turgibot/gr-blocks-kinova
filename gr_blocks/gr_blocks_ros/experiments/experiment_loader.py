@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-from gr_blocks_ros.experiment_base import Experiment
+from gr_blocks_ros.experiments.experiment_base import Experiment
 
 EXPERIMENT_PY = "experiment.py"
 

@@ -2,11 +2,11 @@
 
 Start-up, the cubes reset to their starting towers (built by hand on the real arm, teleported in the sim), then the
 shortest sequence of pick and places that builds the word in one column (the last letter on the table, the first on
-top; GUY: Y on the table, U on Y, G on U), found by a breadth-first search over the board (gr_blocks_ros.demo.plan),
+top; GUY: Y on the table, U on Y, G on U), found by a breadth-first search over the board (gr_blocks_ros.experiments.demo_planner.plan),
 played move by move. A failed move stops the demo.
 """
-from gr_blocks_ros.demo import plan
-from gr_blocks_ros.experiment_base import Experiment, read_line
+from gr_blocks_ros.experiments.demo_planner import plan
+from gr_blocks_ros.experiments.experiment_base import Experiment, read_line
 
 
 class WordDemo(Experiment):

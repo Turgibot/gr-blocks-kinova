@@ -11,8 +11,8 @@ from control_msgs.action import ParallelGripperCommand
 from gz.msgs10.empty_pb2 import Empty
 from gz.transport13 import Node as GzNode
 
-from gr_blocks_ros.gr_arm import GrArm, MoveHandle
-from gr_blocks_ros.gripper import MODEL_TABLE
+from gr_blocks_ros.arm.gr_arm import GrArm, MoveHandle
+from gr_blocks_ros.arm.gripper import MODEL_TABLE
 
 WORLD = "blocks_world"  # Gazebo world name
 CLOSE_MARGIN_MM = 7.0  # gripper opening when closed on a cube: the cube width + this (the weld holds the cube, not the fingers)

@@ -7,10 +7,10 @@ the fact in "custom.goal" holds (default: cube one on cube two, so the tower has
 
     scripts/run_sim.sh _template
 
-Everything not overridden here is inherited from Experiment (gr_blocks_ros/experiment_base.py): the start-up, the
+Everything not overridden here is inherited from Experiment (gr_blocks_ros/experiments/experiment_base.py): the start-up, the
 motion, the MoveIt scene, the board. Each hook below shows the base behaviour; delete the ones you do not change.
 """
-from gr_blocks_ros.experiment_base import Experiment
+from gr_blocks_ros.experiments.experiment_base import Experiment
 
 
 class TemplateExperiment(Experiment):

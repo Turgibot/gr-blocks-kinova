@@ -78,5 +78,5 @@
   "_custom": "an experiment's own settings, free-form (any keys): only that experiment's code reads them",
 
   "calibration": {"0 0": {"offset_mm": [0.0, 0.0, 0.0], "center": [0.85, 0.21, -0.057]}, "1 0": {"offset_mm": [0.0, 0.0, 0.0], "center": [0.85, 0.12, -0.057]}, "2 0": {"offset_mm": [0.0, 0.0, 0.0], "center": [0.85, 0.03, -0.057]}, "6 0": {"offset_mm": [0.0, 0.0, 2.0], "center": [0.85, -0.33, -0.055]}},
-  "_calibration": "cube centres set by hand with gr_blocks_ros.calibrate: \"COLUMN ROW\" -> offset_mm (from the code's cell centre, base_link x y z) and center (m)"
+  "_calibration": "cube centres set by hand with gr_blocks_ros.tools.calibrate: \"COLUMN ROW\" -> offset_mm (from the code's cell centre, base_link x y z) and center (m)"
 }

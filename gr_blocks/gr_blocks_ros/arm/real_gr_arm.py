@@ -11,8 +11,8 @@ import time
 from control_msgs.action import ParallelGripperCommand
 from example_interfaces.srv import Trigger
 
-from gr_blocks_ros.gr_arm import GrArm, MoveHandle
-from gr_blocks_ros.gripper import DRIVER_TABLE, MODEL_TABLE, angle_to_mm
+from gr_blocks_ros.arm.gr_arm import GrArm, MoveHandle
+from gr_blocks_ros.arm.gripper import DRIVER_TABLE, MODEL_TABLE, angle_to_mm
 
 SQUEEZE_MM = 15.0  # grasp: command the gap this far below the cube width, so the fingers stall on the cube
 GRASP_TOLERANCE_MM = 8.0  # grasp check: the gap after closing must be within this of the cube width (wide while DRIVER_TABLE is not measured)
