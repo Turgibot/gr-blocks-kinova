@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repo. Read `docs/HANDOFF.md` (facts) and `docs/PLAN.md` (the plan) first.
+Guidance for Claude Code in this repo. Read `docs/PLAN.md` (the plan) first; `docs/REAL_ARM.md` for the real arm,
+`gr_blocks/gr_blocks_ros/experiments/README.md` for experiments.
 
 ## What this is
 
@@ -18,10 +19,11 @@ Recognition for Responsive Interaction Using Classical Planners* (AAAI-17; PDF i
 - Small verified steps. Show formulas, plans and costs. Do not add unrequested features.
 - **Additive changes.** New files, not edits to existing ones. Ask before editing any existing file.
   Never edit `install.sh` or vendored code in `~/kinova-dev/ros_ws/src/ros2_*`.
-- **No `git push`, no MR/PR, no GitLab repo creation until the user says so.** Commit only when asked.
-  The GitLab remote is not set yet (see `docs/HANDOFF.md`); ask the user for the URL.
+- **Commit, push, merge and open PRs only when the user asks.** The remote is `origin` on GitHub (see Conventions).
 - Separate feature branches from `main`, reviewable, with a "no regression" check where it applies.
 - Report outcomes faithfully; if something is not verified, say so.
+- **Never test on `ROS_DOMAIN_ID` 78**: it drives the real arm (and it is the scripts' default). Tests use another
+  domain, checked empty first, and their own `GZ_PARTITION`.
 
 ## Conventions
 
@@ -29,6 +31,10 @@ Recognition for Responsive Interaction Using Classical Planners* (AAAI-17; PDF i
   `gr_blocks/` (the ROS package folder; the Python module is `gr_blocks/gr_blocks_ros/`).
 - This repo is cloned at `~/kinova-dev/ros_ws/src/gr-blocks-kinova` and built with kinova-dev's single workspace
   (`cd ~/kinova-dev/ros_ws && colcon build --packages-select gr_blocks_ros`). It is hidden from kinova-dev's git via
-  `kinova-dev/.git/info/exclude`. Remote: `git@gitlab.com:birc2/kinova_gen3/gr-blocks-kinova.git` (empty, nothing pushed).
+  `kinova-dev/.git/info/exclude`. Remote `origin`: `https://github.com/Turgibot/gr-blocks-kinova.git` (`main` pushed).
+- `gr_blocks_ros` layout: `config.py` (the layered json), `arm/` (GrArm parent, SimGrArm, RealGrArm, gripper, relay),
+  `cubes/` (cube, board, geometry, world, textures), `experiments/` (the Experiment base class, loader, entry point,
+  and one folder per experiment, not installed), `tools/` (calibrate, new_experiment). New experiment:
+  `scripts/new_experiment.sh`; run one with `scripts/run_sim.sh NAME` / `run_real.sh NAME`.
 - Block-world facts are `on(x,y)`, `ontable(x)`, `clear(x)`, `holding(x)`, `handempty`; goal = "X on Y" pairs plus
   "last letter on the table".
