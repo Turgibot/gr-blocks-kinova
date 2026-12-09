@@ -377,3 +377,21 @@ def test_touch_keeps_the_roll_and_stops_at_the_target(monkeypatch):
     tip = t.touch("edge", [0.3, 0.0, -0.070], -0.065 + 0.15, roll=0.3, approach_m=0.0)
     assert rolls and all(r == 0.3 for r in rolls)  # above, down, the jog and up: all with the roll
     assert tip == pytest.approx([0.3, -0.020, -0.070])  # down to the target itself (no 3 cm approach)
+
+
+@pytest.mark.parametrize("yaw_deg", [0.0, -2.7, 15.0])
+def test_shift_to_plus_moves_c_and_keeps_the_yaw(yaw_deg):
+    yaw = math.radians(yaw_deg)
+    corner = np.array([0.1627, -0.0423])
+    true_corner = T.table_xy(corner, yaw, 0.0046, 0.0186)  # the table 4.6 mm along and 18.6 mm across from the edges'
+    touched = T.table_xy(true_corner, yaw, *T.PLUS_MARK)
+    c3, (da, dc) = T.shift_to_plus(corner, yaw, T.PLUS_MARK, touched)
+    assert np.allclose(c3, true_corner, atol=1e-9)
+    assert da == pytest.approx(0.0046) and dc == pytest.approx(0.0186)
+    assert np.allclose(T.table_xy(c3, yaw, *T.PLUS_MARK), touched, atol=1e-9)
+
+
+def test_the_plus_of_2026_12_09_against_the_edges():
+    """The run of 2026-12-09: the edges' C (0.1627, -0.0423), yaw -2.70; the plus touched at (0.4519, -0.3749)."""
+    c3, (da, dc) = T.shift_to_plus((0.1627, -0.0423), math.radians(-2.702), T.PLUS_MARK, (0.4519, -0.3749))
+    assert da * 1000 == pytest.approx(4.6, abs=0.2) and dc * 1000 == pytest.approx(18.6, abs=0.2)

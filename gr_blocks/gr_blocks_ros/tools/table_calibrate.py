@@ -10,7 +10,8 @@ first day's guess). For testing the touches without the wrist camera.
 at EDGE_MARKS (marked on the edge, m from C): the arm comes down by itself, you jog until, seen along the edge, the
 edge cuts the fingertips' 27 mm side in half (and the seam is on the mark), a mm above the top, and type touch. The two
 points give the edge's line (yaw) and C (the first mark minus its distance along the line); written with z from the top
-touch. (Until 2026-12-08 a finger corner touched the edge's side, with the corner's offset from the centre: the offset
+touch. Then the plus at PLUS_MARK (drawn on the table): its fingertips'-centre touch moves C so the plus is exact,
+the yaw stays the edges' (s = keep the edges' C). (Until 2026-12-08 a finger corner touched the edge's side, with the corner's offset from the centre: the offset
 was wrong by about 8 mm, so the centre over the edge now, no finger dimensions, no pushing.)
 --check-only: only step 4 (no camera needed; the board stays in place), against the newest table calibration: its
 fingertip length, corner and yaw; prints the differences and writes nothing, unless --write: then a new table
@@ -74,7 +75,7 @@ ARM_TABLE_TOUCH = (0.0, 0.35)  # (x, y) m in base_link: on the arm's own table b
 OBSERVE_CHECK_M = 0.02  # after the return to observe, the end effector must be this close to the observe pose
 TOP_TOUCHES = ((0.35, 0.15),)  # (along, across) m from C, clear of the board
 GAZE_HEIGHT_M = 0.50  # m, the camera above the table top when reading the board
-PLANNED_MOVE_S = 15.0  # s, every planned (joint-space) move of this tool, including the moves to observe
+PLANNED_MOVE_S = 8.0  # s, every planned (joint-space) move of this tool, including the moves to observe (15 s until 2026-12-09; 4 s shook the arm, 2026-12-02)
 VIEW_DIR = "/tmp/gr_blocks_logs/table"  # the camera's view over the board is saved here (board_<time>.png)
 SETTLE_S = 15.0  # s, wait over the board before the images: the arm shakes for a while after the move (2026-12-02)
 FRAMES = 15  # images read; the pose is their median
@@ -89,6 +90,8 @@ TIP_GUESS_M = 0.195  # m, end_effector_link to the closed fingertips, when no ca
 JOG_BELOW_M = 0.003  # m, a jog may not take the fingertip further below the expected contact than this (a known surface)
 TOP_BELOW_M = 0.020  # m, the same for the top touch: its expected height is the previous calibration's, and the table
 # may have moved since (2026-12-08: the real top was >= 5 mm under it, and the 3 mm limit stopped the touch)
+CAL_BELOW_M = JOG_BELOW_M + 0.005  # m, the same for the full calibration's tip and edge touches (5 mm more, asked
+# 2026-12-09: at the 500 mm edge mark the 3 mm limit stopped the fingertip 1.5 mm under the top measured at (350, 150))
 BOARD_DOWN_DEG = 10.0  # the board's z must be within this of straight down (else: wrong side up, or a bad pose)
 BOARD_CHECK_MM = 5.0  # board surface vs touched top + plate: a difference above this is reported
 DOWN = np.array([0.0, 0.0, -1.0])
@@ -219,6 +222,7 @@ def newest_table_record(folder=None):
 
 
 EDGE_MARKS = (0.150, 0.500)  # m from C along the long edge, marked on the edge, for --edges
+PLUS_MARK = (0.300, 0.300)  # (along, across) m from C: the plus drawn on the table, touched after the edges (--edges)
 NEAR_WARN_M = 0.25  # m, a touch point nearer than this to the base axis: joint 4 at its limit (21 cm, fake arm 2026-12-08)
 
 
@@ -255,6 +259,14 @@ def pose_from_edges(marks, corners):
     c0, c1 = (np.asarray(c, float)[:2] for c in corners[:2])
     d = (c1 - c0) / np.linalg.norm(c1 - c0)
     return c0 - marks[0] * d, math.atan2(d[1], d[0])
+
+
+def shift_to_plus(corner, yaw, plus, touched_xy):
+    """Corner C moved (yaw kept) so the table point `plus` (along, across) lands on `touched_xy`: the edges give the
+    yaw, the plus the position (2026-12-09: the edge touches put the edge 18.6 mm off where the plus was)."""
+    da, dc = corner_difference(touched_xy, table_xy(corner, yaw, *plus), yaw)
+    u, v = table_axes(yaw)
+    return np.asarray(corner, float)[:2] + da * u + dc * v, (da, dc)
 
 
 def final_pose(corner, yaw, z, check, source="touch_check"):
@@ -407,7 +419,7 @@ def touch_edges(t, corner, yaw, z):
     for i, along in enumerate(EDGE_MARKS):
         mark = table_xy(corner, yaw, along, 0.0)
         tip = t.touch(f"edge {i + 1}/{len(EDGE_MARKS)}: the mark {along * 1000:.0f} mm from C", [mark[0], mark[1], z],
-                      z + ABOVE_M, roll=roll)
+                      z + ABOVE_M, below_m=CAL_BELOW_M, roll=roll)
         if tip is None:
             continue
         da, dc = corner_difference(tip, mark, yaw)
@@ -422,8 +434,22 @@ def touch_edges(t, corner, yaw, z):
     c2, yaw2 = pose_from_edges(EDGE_MARKS, points)
     print(f"[edge] the edge gives corner C ({c2[0]:.4f}, {c2[1]:.4f}) m, yaw {math.degrees(yaw2):.2f} deg; the current "
           f"calibration has ({corner[0]:.4f}, {corner[1]:.4f}) m, yaw {math.degrees(yaw):.2f} deg")
-    return {"marks": report, "method": "fingertips' centre over the edge", "corner": [round(float(x), 4) for x in c2],
-            "yaw_deg": round(math.degrees(yaw2), 3)}
+    result = {"marks": report, "method": "fingertips' centre over the edge", "edge_corner": [round(float(x), 4) for x in c2],
+              "corner": [round(float(x), 4) for x in c2], "yaw_deg": round(math.degrees(yaw2), 3), "plus": None}
+    print(f"\n[plus] jog until the fingertips' centre is on the plus ({PLUS_MARK[0] * 1000:.0f} mm along, "
+          f"{PLUS_MARK[1] * 1000:.0f} mm across from C), a mm above the top; then type touch (s = keep the edge's C)")
+    plus_xy = table_xy(c2, yaw2, *PLUS_MARK)
+    tip = t.touch("plus", [plus_xy[0], plus_xy[1], z], z + ABOVE_M, below_m=CAL_BELOW_M)
+    if tip is not None:
+        c3, (da, dc) = shift_to_plus(c2, yaw2, PLUS_MARK, tip)
+        print(f"[plus] the plus is {da * 1000:+.1f} mm along, {dc * 1000:+.1f} mm across from where the edges put it; "
+              f"corner C moved to ({c3[0]:.4f}, {c3[1]:.4f}) m (yaw kept from the edges)")
+        result["corner"] = [round(float(x), 4) for x in c3]
+        result["plus"] = {"mark_m": list(PLUS_MARK), "tip": [round(float(x), 5) for x in tip],
+                          "minus_edges_mm": [round(da * 1000, 1), round(dc * 1000, 1)]}
+    else:
+        print("[plus] skipped: corner C from the edges")
+    return result
 
 
 def touch_checks(t, corner, yaw, z, offset, page_up="along"):
@@ -670,7 +696,7 @@ def main():
                       f"{check['yaw_deg']:.2f} deg from the touches, z {pose['z']:.4f} m kept (the config uses it in "
                       "mode real)")
             return
-        tip = t.touch("tip: arm table top (z = 0)", [*ARM_TABLE_TOUCH, 0.0], ABOVE_M)
+        tip = t.touch("tip: arm table top (z = 0)", [*ARM_TABLE_TOUCH, 0.0], ABOVE_M, below_m=CAL_BELOW_M)
         if tip is None:
             print("the tip touch is needed (it sets the fingertip length); stopping")
             return
@@ -734,7 +760,8 @@ def main():
         source = "previous calibration (--no-board)"
     measured["corner_from"] = source
     print(f"\ntable: corner C ({pose['corner'][0]:.4f}, {pose['corner'][1]:.4f}) m, yaw {pose['yaw_deg']:.2f} deg "
-          f"(from the {({'touch_check': 'two check touches', 'edges': 'two edge touches'}).get(source, source)}), "
+          f"(from the {({'touch_check': 'two check touches', 'edges': 'two edge touches'}).get(source, source)}"
+          f"{' and the plus' if source == 'edges' and (measured.get('edges') or {}).get('plus') else ''}), "
           f"top z {pose['z']:.4f} m")
     if check_mm is not None:
         print(f"check: the board's surface is {check_mm:+.1f} mm from the touched top + plate")
