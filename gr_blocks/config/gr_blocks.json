@@ -23,11 +23,14 @@
   "use_internal_bus_gripper_comm": true,
   "_use_internal_bus_gripper_comm": "(real) true | false  (true: the gripper is plugged into the arm's wrist; false: a USB-serial adapter on this computer)",
 
-  "table": {"size": [1.20, 0.60], "thickness": 0.30},
-  "_table": "m, the table top in x (forward) and y (the real table: 1.20 x 0.60), and the table box's thickness (MoveIt and the sim; in the sim it stands on the ground). The table's edges are parallel to the robot's x and y",
+  "table": {"size": [1.20, 0.60], "thickness": 0.30, "pose": null},
+  "_table": "m, the table top in x (forward) and y, and the table box's thickness (MoveIt and the sim; in the sim it stands on the ground). pose null: the arm stands on the table (arm.position, ramp.height place it), edges parallel to the robot's x and y. pose {\"corner\": [x, y], \"yaw_deg\": deg, \"z\": m}: a table apart from the arm, measured each day by gr_blocks_ros.tools.table_calibrate: corner C (the corner nearest the robot) in base_link, the direction of its length (size x) from +x, its width (size y) to the robot's right, and its top height. The real work table: 1.00 x 0.60",
 
   "arm": {"position": [-0.514, 0.060]},
   "_arm": "m, where the robot stands on the table: base_link (centre of the bottom of the base) relative to the centre of the table top, along the robot's x (forward) and y (left). [-0.514, 0.060]: the base's back edge (46 mm radius) 4 cm in from the table's back edge, the base 6 cm left of the table's centre line (calibration 2026-11-30)",
+
+  "arm_table": {"size": [0.80, 0.80], "center": [-0.254, 0.0], "depth": 1.0},
+  "_arm_table": "m, the arm's own fixed table, used only with a measured work table (table.pose): its top (size x, y) is where the base stands (z = 0), center = its centre in base_link (the base is centred on its front edge, the base's edge 10 cm in from it: the table spans x -0.654 .. 0.146, y -0.40 .. 0.40), depth = how far down its MoveIt box goes (to below the floor: the fingers are lowered beside the work table to touch its sides)",
 
   "ramp": {"height": 0.080, "footprint": [0.17, 0.17]},
   "_ramp": "m, the riser the robot base stands on (it moves with the arm): height = how far the table top is below base_link (real arm: 80 mm); footprint (x, y), centred under the base (assumed: the base, 0.092 m across, with a margin)",
