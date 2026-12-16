@@ -1,10 +1,13 @@
 """Stack a word with the real arm, seeing the cubes with the Kinect (gr_blocks.launch.py and the Kinect node running,
 mode real):
 
-    python3 -m gr_blocks_ros.tools.stack_word --config RESOLVED.json [--word GUY] [--frames DEPTH.npy RGB.png]
+    python3 -m gr_blocks_ros.tools.stack_word --config RESOLVED.json [--word GUY] [--camera webcam|kinect]
+                                              [--image PNG | --frames DEPTH.npy RGB.png]
 
 The word is built as one tower, the last letter on the table, the first on top (as word_demo: GUY = Y on the table, U on
-Y, G on U). Needs today's table calibration, a Kinect calibration and the letter templates (kinect_letters --enroll).
+Y, G on U). Needs today's table calibration and the scene camera's: --camera webcam (default; tools/webcam_calibrate
+and webcam_letters --enroll; the places from the box fitted to each stack, no depth) or --camera kinect (the Kinect
+node running, a Kinect calibration and kinect_letters --enroll). "The Kinect" below is whichever reads the scene.
 
   1. the Kinect reads the scene once, before the arm moves: each stack's place, turn and letters (bottom to top). Every
      cube must read as a letter ("?": stop; turn or move the cube and run again),
@@ -246,14 +249,34 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--word", default="GUY")
     parser.add_argument("--square", action="store_true", help="square the cubes with the gripper (no wrist camera)")
-    parser.add_argument("--frames", nargs=2, metavar=("DEPTH_NPY", "RGB_PNG"), help="saved images in place of the camera")
+    parser.add_argument("--camera", choices=("webcam", "kinect"), default="webcam",
+                        help="the camera that reads the scene (default webcam; kinect: the Kinect node running)")
+    parser.add_argument("--frames", nargs=2, metavar=("DEPTH_NPY", "RGB_PNG"),
+                        help="--camera kinect: saved images in place of the camera")
+    parser.add_argument("--image", help="--camera webcam: a saved image in place of the camera")
     args, rest = parser.parse_known_args()
     table_path, table = newest_table_record()
-    kinect_path, kinect = kc.newest_kinect_record()
-    templates = kl.load_templates()
-    if table is None or kinect is None or not templates:
-        print("needs a table calibration, a Kinect calibration and letter templates (kinect_letters --enroll)")
+    if table is None:
+        print("needs a table calibration (tools/table_calibrate)")
         return
+    if args.camera == "kinect":
+        kinect_path, kinect = kc.newest_kinect_record()
+        templates = kl.load_templates()
+        if kinect is None or not templates:
+            print("needs a Kinect calibration and letter templates (kinect_letters --enroll)")
+            return
+    else:
+        from gr_blocks_ros.tools import webcam_cubes as wcu
+        from gr_blocks_ros.tools import webcam_letters as wlet
+        templates = kl.load_templates(wlet.templates_path())
+        try:
+            webcam = wcu.Camera.newest()
+        except RuntimeError as error:
+            print(error)
+            return
+        if not templates:
+            print("needs the webcam's letter templates (webcam_letters --enroll)")
+            return
     if not args.square:
         from gr_blocks_ros.tools import wrist_look as wl
         wrist_path, wrist_rec = wl.newest_wrist_record()
@@ -265,8 +288,30 @@ def main():
     corner, yaw_t, table_z = np.array(pose["corner"]), math.radians(pose["yaw_deg"]), float(pose["z"])
     size = table["config"]["table"]["size"]
 
+    def look_webcam():
+        """As look(), from the webcam (tools/webcam_letters)."""
+        import cv2
+        if args.image:
+            bgr = cv2.imread(args.image)
+        else:
+            from gr_blocks_ros.tools import webcam_view as wv
+            from gr_blocks_ros.tools.webcam_calibrate import grab_median
+            cams = wv.list_cameras()
+            if webcam.port not in cams:
+                raise RuntimeError(f"no webcam on port {webcam.port}")
+            print(f"[camera] reading {wcu.FRAMES} webcam images ...")
+            bgr = grab_median(cams[webcam.port], frames=wcu.FRAMES)
+        seen, rejected = wlet.look(bgr, webcam, templates)
+        for (x, y, w, h), score in rejected:  # touching cubes, a hand: a "?" (looked at again, then a stop)
+            foot = webcam.pixel_on_plane((x + w / 2, y + h), webcam.z)
+            print(f"[camera] something at pixel ({x + w // 2}, {y + h // 2}) is not a stack (fit {score:.2f})")
+            seen.append({"xy": foot[:2], "yaw": 0.0, "letters": ["?"], "top": foot})
+        return seen
+
     def look():
         """[{"xy", "yaw", "letters", "top"}] in base_link."""
+        if args.camera == "webcam":
+            return look_webcam()
         if args.frames:
             import cv2
             depth, rgb, K, D = (np.load(args.frames[0]).astype(float) / 1000.0, cv2.imread(args.frames[1]),
@@ -428,7 +473,7 @@ def main():
             e._go_observe()
         except RuntimeError as error:
             print(f"could not return to observe: {error}")
-    if not args.frames:
+    if not args.frames and not args.image:
         for st in look():
             print(f"  now: {' '.join(st['letters'])} (bottom to top) at {describe(st)}")
 
