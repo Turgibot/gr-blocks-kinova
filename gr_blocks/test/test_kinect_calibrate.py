@@ -24,9 +24,14 @@ def look_at(position, target):
     return np.column_stack([x, np.cross(z, x), z]), np.asarray(position, float)
 
 
-def render(R, c, layout, scale=1.0, noise_m=0.0, seed=1):
-    """Depth (m) of the table (0 outside it) and the layout's cubes, from the camera (R, c), no lens distortion.
-    The camera reports depth * scale (its scale error)."""
+TABLE_BGR, CUBE_BGR, ROOM_BGR = (60, 110, 200), (200, 150, 90), (180, 180, 180)  # brown table, blue cubes, grey room
+
+
+def render(R, c, layout, scale=1.0, noise_m=0.0, seed=1, smear_px=0):
+    """(depth m, BGR image) of the table (no depth outside it) and the layout's cubes, from the camera (R, c), no lens
+    distortion. The camera reports depth * scale (its scale error). smear_px: like the Kinect, the depth of the pixels
+    this close outside a cube's outline is half way to the cube's (its edges smear into what lies behind)."""
+    import cv2
     rays = K.pixel_rays(K.DEFAULT_K, NO_DIST, (480, 640))
     d = rays @ R.T  # base-frame directions, camera depth = t
     u = np.array([math.cos(YAW), math.sin(YAW), 0.0])
@@ -38,6 +43,8 @@ def render(R, c, layout, scale=1.0, noise_m=0.0, seed=1):
         t = (TABLE_Z - oz) / dz
         a, cc = oa + t * da, oc + t * dc
         depth = np.where((t > 0) & (a >= 0) & (a <= SIZE[0]) & (cc >= 0) & (cc <= SIZE[1]), t, np.inf)
+        on_table = np.isfinite(depth)
+        cube = np.zeros(depth.shape, bool)
         h = K.CUBE_M / 2
         for along, across, count in layout:
             lo = np.array([along - h, across - h, TABLE_Z])
@@ -47,11 +54,19 @@ def render(R, c, layout, scale=1.0, noise_m=0.0, seed=1):
                 t1, t2 = (l - oo) / dd, (hh - oo) / dd
                 tmin, tmax = np.maximum(tmin, np.minimum(t1, t2)), np.minimum(tmax, np.maximum(t1, t2))
             hit = (tmax >= tmin) & (tmin > 0)
+            cube |= hit & (tmin < depth)
             depth = np.where(hit & (tmin < depth), tmin, depth)
+    rgb = np.full(depth.shape + (3,), ROOM_BGR, np.uint8)
+    rgb[on_table] = TABLE_BGR
+    rgb[cube] = CUBE_BGR
     depth = np.where(np.isfinite(depth), depth * scale, 0.0)
+    if smear_px:
+        nearest = cv2.erode(np.where(cube, depth, 100.0).astype(np.float32), np.ones((2 * smear_px + 1,) * 2, np.uint8))
+        ring = ~cube & (nearest < 50) & (depth > 0)
+        depth = np.where(ring, (depth + nearest) / 2, depth)
     if noise_m:
         depth = np.where(depth > 0, depth + np.random.default_rng(seed).normal(0, noise_m, depth.shape), 0.0)
-    return depth
+    return depth, rgb
 
 
 def camera_like_the_real_one():
@@ -77,12 +92,12 @@ def test_truth_points_are_on_the_table():
     assert top[2] == pytest.approx(TABLE_Z + 2 * K.CUBE_M)
 
 
-@pytest.mark.parametrize("scale", [1.0, 1.037])
-def test_calibrate_finds_the_camera(scale):
+@pytest.mark.parametrize("scale, smear_px", [(1.0, 0), (1.037, 0), (1.0, 3), (1.037, 3)])
+def test_calibrate_finds_the_camera(scale, smear_px):
     R, c = camera_like_the_real_one()
     layout = list(K.LAYOUT)
-    depth = render(R, c, layout, scale=scale, noise_m=0.001)
-    result, overlay = K.calibrate(depth, np.zeros((480, 640, 3), np.uint8), K.DEFAULT_K, NO_DIST, layout,
+    depth, rgb = render(R, c, layout, scale=scale, noise_m=0.001, smear_px=smear_px)
+    result, overlay = K.calibrate(depth, rgb, K.DEFAULT_K, NO_DIST, layout,
                                   CORNER, YAW, TABLE_Z, SIZE)
     T = np.array(result["T_base_camera"])
     assert result["scale"] == pytest.approx(1 / scale, abs=0.01)
@@ -94,7 +109,45 @@ def test_calibrate_finds_the_camera(scale):
 
 def test_calibrate_refuses_a_missing_cube():
     R, c = camera_like_the_real_one()
-    depth = render(R, c, list(K.LAYOUT)[:3])  # the stack is not there
+    depth, rgb = render(R, c, list(K.LAYOUT)[:3])  # the stack is not there
     with pytest.raises(RuntimeError):
-        K.calibrate(depth, np.zeros((480, 640, 3), np.uint8), K.DEFAULT_K, NO_DIST, list(K.LAYOUT), CORNER, YAW,
+        K.calibrate(depth, rgb, K.DEFAULT_K, NO_DIST, list(K.LAYOUT), CORNER, YAW,
                     TABLE_Z, SIZE)
+
+
+def test_stack_centres_survive_the_depth_smear():
+    """The centres within 3 mm with 3 px of smear and 2 mm noise (the depth footprints alone were off by 5-15 mm)."""
+    R, c = camera_like_the_real_one()
+    depth, rgb = render(R, c, list(K.LAYOUT), noise_m=0.002, smear_px=3)
+    rays = K.pixel_rays(K.DEFAULT_K, NO_DIST, depth.shape)
+    P = K.depth_points(depth, rays)
+    n, d = K.fit_plane(P, depth > 0)
+    stacks = K.find_stacks(P, depth > 0, n, d, rgb, rays)
+    truth = K.truth_points(K.LAYOUT, CORNER, YAW, TABLE_Z)
+    assert len(stacks) == len(truth)
+    for top, _ in truth:
+        st = min(stacks, key=lambda s: np.linalg.norm(R @ s["top"] + c - top))
+        assert np.linalg.norm(R @ st["top"] + c - top) < 0.003
+        assert st["count"] == round((top[2] - TABLE_Z) / K.CUBE_M)
+
+
+def test_a_small_blue_spot_is_not_a_cube():
+    """A thing on the table with only a small blue patch (2026-12-15: a roll of tape) is left out."""
+    import cv2
+    R, c = camera_like_the_real_one()
+    depth, rgb = render(R, c, [(0.20, 0.20, 1), (0.40, 0.30, 1)])  # the second box's colour then mostly removed
+    rays = K.pixel_rays(K.DEFAULT_K, NO_DIST, depth.shape)
+    P = K.depth_points(depth, rays)
+    n, d = K.fit_plane(P, depth > 0)
+    before = len(K.find_stacks(P, depth > 0, n, d, rgb, rays))
+    blue = np.all(rgb == CUBE_BGR, axis=2)
+    ys, xs = np.nonzero(blue)
+    # keep the first cube blue; paint the other one like a roll of tape, but for a 3 x 3 px blue spot
+    lab = cv2.connectedComponents(blue.astype(np.uint8))[1]
+    keep = lab[ys[0], xs[0]]
+    other = blue & (lab != keep)
+    rgb[other] = (40, 200, 230)
+    oy, ox = np.argwhere(other)[len(np.argwhere(other)) // 2]
+    rgb[oy - 1:oy + 2, ox - 1:ox + 2] = CUBE_BGR
+    after = K.find_stacks(P, depth > 0, n, d, rgb, rays)
+    assert before == 2 and len(after) == 1

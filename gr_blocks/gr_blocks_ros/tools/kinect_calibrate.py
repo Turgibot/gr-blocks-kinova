@@ -40,6 +40,7 @@ import numpy as np
 LAYOUT = ((0.10, 0.10, 1), (0.45, 0.10, 1), (0.10, 0.40, 1), (0.35, 0.35, 2))  # (along, across m from C, cubes)
 CUBE_M = 0.045  # the cubes' edge
 FRAMES = 15  # depth images; their per-pixel median is used
+RGB_FRAMES = 7  # colour images; their per-pixel median is used
 PLANE_TOL_M = 0.008  # a pixel this close to the plane belongs to the table (Kinect v1 noise at ~1 m: a few mm)
 PLANE_ITERS = 400
 MAX_RANGE_M = 1.6  # depth beyond this is not used for the plane (the floor, the room)
@@ -49,6 +50,9 @@ TOP_BAND_M = 0.010  # a blob's top face: its pixels within this of its top heigh
 TOP_NORMAL_DEG = 35.0  # their surface normal within this of the table's (else the side faces' upper strip, seen from
 # this low, pulled the centre 7-11 mm toward the camera: synthetic test, 2026-12-15)
 NORMAL_STEP = 3  # pixels: the surface normal from the neighbours this far left/right and up/down (less noise)
+CUBE_HSV_LOW, CUBE_HSV_HIGH = (90, 50, 40), (135, 255, 255)  # OpenCV HSV (H 0-180): the blue cubes
+LATERAL_COS = 0.35  # a side direction this close to across the line of sight: its two edges are both outline edges
+FACE_SIZE_M = (0.025, 0.080)  # a stack's top face must measure within this on both sides (cubes: 41-61 mm seen)
 MIN_PIXELS = 60  # smaller blobs are noise (a cube at 1 m covers several hundred pixels)
 MAX_ERROR_MM = 5.0  # a cube's error above this is reported
 NAMESPACE = "/kinect"
@@ -120,45 +124,115 @@ def count_guess(top_height, cube=CUBE_M):
     return max(1, int(round(top_height / cube)))
 
 
-def find_stacks(P, valid, n, d, cube=CUBE_M, min_pixels=MIN_PIXELS):
-    """The blobs above the table: [{"top", "foot" (camera m), "count", "pixels", "pixel" (u, v of the top)}], by size."""
+def cube_color_mask(rgb):
+    """The cubes' pixels by colour (BGR image): blue (2026-12-15: the cubes H 112-127, S 59-146; the table H 7, the
+    floor S 28), the dark letters closed in."""
+    import cv2
+    m = cv2.inRange(cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV), CUBE_HSV_LOW, CUBE_HSV_HIGH)
+    return cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
+
+
+def find_stacks(P, valid, n, d, rgb, rays, cube=CUBE_M, min_pixels=MIN_PIXELS):
+    """The stacks on the table: [{"top", "foot" (camera m), "edge" (a side's direction, camera), "count", "pixels",
+    "pixel" (u, v), "height_mm", "size_mm"}], largest first.
+
+    Depth finds the blobs and their height (the number of cubes); the outline comes from the colour image, because the
+    Kinect's depth smears at the cubes' edges (2026-12-15: the depth footprints measured 47-81 mm for 45 mm cubes, and
+    the centres moved by 5-15 mm from one reading to the next):
+      - the top face: the outline's pixels in each image column from the top of the outline down to the lowest pixel
+        that depth confirms as top face (facing up, at the top height): the far edge, where depth smears, comes from
+        the colour image alone,
+      - its points: each pixel's ray meets the plane count * cube above the table (no depth),
+      - the centre: along each side direction, the edge facing away from the camera (crisp) minus half a cube; a side
+        direction nearly across the line of sight: the middle of its two (both crisp) edges. The near edge, where the top
+        face meets the side faces, is not used.
+    """
     import cv2
     height = P @ n + d
-    mask = valid & (height > MIN_HEIGHT_M) & (height < MAX_HEIGHT_M)
-    # an opening: thin specks and threads (flying pixels) go, the blobs keep their outline (an erosion alone took a
-    # pixel off the far edge, several mm there, and pulled the centre toward the camera)
-    mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    blob_mask = valid & (height > MIN_HEIGHT_M) & (height < MAX_HEIGHT_M)
+    # an opening: thin specks and threads (flying pixels) go, the blobs keep their outline
+    blob_mask = cv2.morphologyEx(blob_mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     up = np.abs(surface_normals(P, valid) @ n) > math.cos(math.radians(TOP_NORMAL_DEG))
-    k, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    colour = cube_color_mask(rgb)
+    k, labels, stats, _ = cv2.connectedComponentsWithStats(blob_mask, connectivity=8)
     origin = -d * n  # the table plane's point under the camera, and two axes in it
     e1 = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(n, e1)
+    rows = np.arange(P.shape[0])[:, None]
     stacks = []
     for i in range(1, k):
         if stats[i, cv2.CC_STAT_AREA] < min_pixels:
             continue
         sel = labels == i
-        h = height[sel]
-        top_h = float(np.percentile(h, 95))
-        face = sel & up & (np.abs(height - top_h) < TOP_BAND_M)
-        if face.sum() < 5:
+        top_h = float(np.percentile(height[sel], 95))
+        count = count_guess(top_h, cube)
+        near = cv2.dilate(sel.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+        kk, lab2, st2, _ = cv2.connectedComponentsWithStats((colour & near).astype(np.uint8), connectivity=8)
+        if kk < 2:
             continue
-        top_height = float(np.median(height[face]))
-        # the centre: every pixel of the blob (top and sides) dropped onto the table plane fills the cube's square
-        # footprint (the sides fall on its outline), whatever the view; the centre of the smallest rectangle around
-        # them. (The top face's own pixels: its far edge, foreshortened, lost more mm to the outline than its near
-        # edge, and the centre came 3-11 mm toward the camera: synthetic test, 2026-12-15.)
-        p = P[sel]
-        flat = np.column_stack([(p - origin) @ e1, (p - origin) @ e2])
-        keep = np.linalg.norm(flat - np.median(flat, axis=0), axis=1) < 1.5 * cube * count_guess(top_height, cube)
-        (fx, fy), (w, l), _ = cv2.minAreaRect(flat[keep].astype(np.float32))
-        foot = origin + fx * e1 + fy * e2
+        overlap = [int((sel & (lab2 == j)).sum()) for j in range(1, kk)]
+        outline = lab2 == 1 + int(np.argmax(overlap))
+        core = outline & sel & up & (np.abs(height - top_h) < TOP_BAND_M)
+        if core.sum() < 5:
+            continue
+        lowest = np.where(core.any(axis=0), core.shape[0] - 1 - np.argmax(core[::-1], axis=0), -1)
+        face = outline & (rows <= lowest[None, :])
+        H = count * cube
+        r = rays[face]
+        q3 = r * ((H - d) / (r @ n))[:, None]  # the rays meet the plane H above the table
+        q = np.column_stack([(q3 - origin) @ e1, (q3 - origin) @ e2])
+        _, _, angle = cv2.minAreaRect(q.astype(np.float32))
+        th = math.radians(angle)
+        sight = q.mean(0) / np.linalg.norm(q.mean(0))  # from the camera's foot toward the stack, in the plane
+        centre, size = np.zeros(2), []
+        for axis in (np.array([math.cos(th), math.sin(th)]), np.array([-math.sin(th), math.cos(th)])):
+            proj = q @ axis
+            lo, hi = np.percentile(proj, 1), np.percentile(proj, 99)
+            size.append(round((hi - lo) * 1000, 1))
+            facing = float(axis @ sight)
+            if abs(facing) < LATERAL_COS:
+                c = (lo + hi) / 2
+            else:
+                c = hi - cube / 2 if facing > 0 else lo + cube / 2
+            centre += c * axis
+        if not all(FACE_SIZE_M[0] * 1000 <= v <= FACE_SIZE_M[1] * 1000 for v in size):
+            continue  # not a cube's top face (2026-12-15: a roll of tape with a blue spot, 4 x 5 mm)
+        foot = origin + centre[0] * e1 + centre[1] * e2
         vs, us = np.nonzero(face)
-        stacks.append({"top": foot + top_height * n, "foot": foot, "count": count_guess(top_height, cube),
-                       "height_mm": round(top_height * 1000, 1), "footprint_mm": [round(w * 1000, 1), round(l * 1000, 1)],
+        stacks.append({"top": foot + H * n, "foot": foot, "edge": math.cos(th) * e1 + math.sin(th) * e2,
+                       "count": count, "height_mm": round(top_h * 1000, 1), "size_mm": size,
                        "pixels": int(sel.sum()), "pixel": (float(us.mean()), float(vs.mean()))})
-    return sorted(stacks, key=lambda s: -s["pixels"])
+    return sorted(stacks, key=lambda st: -st["pixels"])
+
+
+def newest_kinect_record(folder=None):
+    """(path, record) of the newest Kinect calibration, or (None, None)."""
+    from gr_blocks_ros import config
+    path = config.calibration_files(folder).get("kinect")
+    if path is None:
+        return None, None
+    with open(path) as f:
+        return path, json.load(f)
+
+
+def stacks_in_base(depth, rgb, K, D, measured):
+    """The stacks seen in `depth`, in base_link with the Kinect calibration `measured` (its "measured" object):
+    [{"top", "foot" (x, y, z), "yaw" (rad, one side's direction, in [-45, 45) deg), "count", "pixel", ...}]."""
+    rays = pixel_rays(K, D, depth.shape)
+    P = depth_points(depth, rays)
+    n, d = fit_plane(P, (depth > 0) & (depth < MAX_RANGE_M))
+    return [stack_to_base(st, measured) for st in find_stacks(P, depth > 0, n, d, rgb, rays)]
+
+
+def stack_to_base(st, measured):
+    """A stack of find_stacks (camera frame) in base_link: "top", "foot" moved, "yaw" (rad, a side's direction, in
+    [-45, 45) deg) added."""
+    T = np.array(measured["T_base_camera"])
+    s, R, t = float(measured["scale"]), T[:3, :3], T[:3, 3]
+    e = R @ st["edge"]
+    yaw = (math.atan2(e[1], e[0]) + math.pi / 4) % (math.pi / 2) - math.pi / 4  # a square: every 90 deg the same
+    return dict(st, top=s * R @ st["top"] + t, foot=s * R @ st["foot"] + t, yaw=yaw)
 
 
 def truth_points(layout, corner, yaw, table_z, cube=CUBE_M):
@@ -208,6 +282,32 @@ def camera_pose(s, R, t):
     return T
 
 
+def label_letters(img, depth, rgb, K, D):
+    """Write each stack's letters (bottom to top, kinect_letters) next to it in img; nothing without templates."""
+    import cv2
+    from gr_blocks_ros.tools import kinect_letters
+    templates = kinect_letters.load_templates()
+    if not templates:
+        return
+    for st, letters, _ in kinect_letters.read_letters(depth, rgb, K, D, templates):
+        u, v = (int(round(c)) for c in st["pixel"])
+        text = "".join(letters)
+        for colour, width in (((0, 0, 0), 5), ((255, 255, 255), 2)):  # outlined, readable on wood and on blue
+            cv2.putText(img, text, (u + 14, v + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, colour, width, cv2.LINE_AA)
+
+
+def show_image(path):
+    """Open the image in the desktop's viewer, without waiting (nothing without a display)."""
+    import subprocess
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    try:
+        subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+
+
 def draw_overlay(rgb, K, D, s, R, t, corner, yaw, table_z, size, stacks, truth):
     """The RGB image (BGR) with the table's outline and 10 cm grid, the cubes' true tops (red) and the blobs (green)."""
     import cv2
@@ -250,13 +350,16 @@ def draw_overlay(rgb, K, D, s, R, t, corner, yaw, table_z, size, stacks, truth):
 
 # ================= the camera (ROS, read-only) =================
 def read_frames(frames=FRAMES, timeout=20.0):
-    """(depth m (per-pixel median of `frames` images, 0 = none), rgb (BGR), K, D, frame_id) from the Kinect topics."""
+    """(depth m (per-pixel median of `frames` images, 0 = none), rgb (BGR, the per-pixel median of RGB_FRAMES images:
+    less noise for the letters), K, D, frame_id) from the Kinect topics."""
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import CameraInfo, Image
-    rclpy.init()
+    own = not rclpy.ok()  # after the arm started (stack_word's last look), ROS is up already: keep it up
+    if own:
+        rclpy.init()
     node = rclpy.create_node("kinect_calibrate_readonly")
-    got = {"depth": [], "rgb": None, "info": None}
+    got = {"depth": [], "rgb": [], "info": None}
 
     def on_depth(m):
         if len(got["depth"]) < frames:
@@ -264,7 +367,8 @@ def read_frames(frames=FRAMES, timeout=20.0):
 
     def on_rgb(m):
         a = np.frombuffer(bytes(m.data), np.uint8).reshape(m.height, m.width, -1)
-        got["rgb"] = a[..., ::-1].copy() if m.encoding == "rgb8" else a.copy()
+        if len(got["rgb"]) < RGB_FRAMES:
+            got["rgb"].append(a[..., ::-1].copy() if m.encoding == "rgb8" else a.copy())
 
     def on_info(m):
         got["info"] = m
@@ -273,12 +377,13 @@ def read_frames(frames=FRAMES, timeout=20.0):
     node.create_subscription(Image, f"{NAMESPACE}/image_raw", on_rgb, qos_profile_sensor_data)
     node.create_subscription(CameraInfo, f"{NAMESPACE}/camera_info", on_info, qos_profile_sensor_data)
     end = time.time() + timeout
-    while time.time() < end and (len(got["depth"]) < frames or got["rgb"] is None or got["info"] is None):
+    while time.time() < end and (len(got["depth"]) < frames or len(got["rgb"]) < RGB_FRAMES or got["info"] is None):
         rclpy.spin_once(node, timeout_sec=0.1)
     node.destroy_node()
-    rclpy.shutdown()
-    if len(got["depth"]) < frames or got["rgb"] is None or got["info"] is None:
-        raise RuntimeError(f"from {NAMESPACE}: {len(got['depth'])} depth images, rgb {got['rgb'] is not None}, "
+    if own:
+        rclpy.shutdown()
+    if len(got["depth"]) < frames or not got["rgb"] or got["info"] is None:
+        raise RuntimeError(f"from {NAMESPACE}: {len(got['depth'])} depth images, {len(got['rgb'])} rgb, "
                            f"camera_info {got['info'] is not None} in {timeout:.0f} s: is the Kinect node running "
                            "(and on this ROS_DOMAIN_ID)?")
     stack = np.stack(got["depth"]).astype(float)
@@ -290,7 +395,8 @@ def read_frames(frames=FRAMES, timeout=20.0):
     info = got["info"]
     K = (info.k[0], info.k[4], info.k[2], info.k[5])
     D = tuple(info.d) if len(info.d) else DEFAULT_D
-    return depth, got["rgb"], K, D, info.header.frame_id
+    rgb = np.median(np.stack(got["rgb"]), axis=0).astype(np.uint8)
+    return depth, rgb, K, D, info.header.frame_id
 
 
 # ================= main =================
@@ -300,12 +406,12 @@ def calibrate(depth, rgb, K, D, layout, corner, yaw, table_z, size):
     P = depth_points(depth, rays)
     valid = (depth > 0) & (depth < MAX_RANGE_M)
     n, d = fit_plane(P, valid)
-    stacks = find_stacks(P, depth > 0, n, d)
+    stacks = find_stacks(P, depth > 0, n, d, rgb, rays)
     print(f"[plane] the camera is {d * 1000:.0f} mm above the table, tilted "
           f"{math.degrees(math.acos(min(1.0, abs(n[2])))):.1f} deg from looking straight down")
     print(f"[stacks] {len(stacks)} found: " + "; ".join(
         f"{st['count']} cube(s) at pixel ({st['pixel'][0]:.0f}, {st['pixel'][1]:.0f}), top {st['height_mm']:.0f} mm, "
-        f"{st['pixels']} px" for st in stacks))
+        f"top face {st['size_mm'][0]:.0f} x {st['size_mm'][1]:.0f} mm" for st in stacks))
     if len(stacks) < len(layout):
         raise RuntimeError(f"{len(stacks)} stacks seen, {len(layout)} placed: are they all in view, apart, and is the "
                            "table clear of other things?")
@@ -336,6 +442,7 @@ def calibrate(depth, rgb, K, D, layout, corner, yaw, table_z, size):
 
 
 def main():
+    """Returns the file written (or the overlay without --write), None if the calibration failed."""
     import cv2
     from gr_blocks_ros.tools.table_calibrate import newest_table_record, write_record
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -366,22 +473,25 @@ def main():
         result, overlay = calibrate(depth, rgb, K, D, layout, corner, yaw, table_z, size)
     except RuntimeError as error:
         print(f"failed: {error}; nothing written")
-        return
+        return None
     os.makedirs(OUT_DIR, exist_ok=True)
     stamp = time.strftime("%Y-%m-%d_%H%M%S")
     view = os.path.join(OUT_DIR, f"overlay_{stamp}.png")
+    label_letters(overlay, depth, rgb, K, D)
     cv2.imwrite(view, overlay)
     np.save(os.path.join(OUT_DIR, f"depth_{stamp}.npy"), np.round(depth * 1000).astype(np.uint16))
     cv2.imwrite(os.path.join(OUT_DIR, f"rgb_{stamp}.png"), rgb)
     print(f"[overlay] {view}: the table's outline (yellow) and 10 cm grid from the fit, the true tops (red), the blobs "
-          "(green): check the table's corners by eye")
+          "(green), each stack's letters (bottom to top): check the table's corners by eye")
+    show_image(view)
     if not args.write:
         print("nothing written (add --write)")
-        return
+        return view
     result.update({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "camera_frame": frame, "table_calibration": record_path,
                    "overlay": view})
     path = write_record("kinect", {"config": {}, "measured": result})
     print(f"written {path}")
+    return path
 
 
 if __name__ == "__main__":
