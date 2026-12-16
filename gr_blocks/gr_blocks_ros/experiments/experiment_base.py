@@ -303,7 +303,8 @@ class Experiment:
     def _add_table(self):
         """The table and the riser into MoveIt's planning scene as collision boxes (geometry.Geometry)."""
         (table_size, table_center), (ramp_size, ramp_center) = self.geometry.table_box(), self.geometry.ramp_box()
-        self.arm.add_collision_boxes([("table", table_size, table_center), ("ramp", ramp_size, ramp_center)])
+        self.arm.add_collision_boxes([("table", table_size, table_center, self.geometry.table_yaw),
+                                      ("ramp", ramp_size, ramp_center)])
 
     def _go_observe(self):
         """Every move starts and ends here: the arm at the `observe` pose (config/poses.json), the gripper open to OPEN_MM.

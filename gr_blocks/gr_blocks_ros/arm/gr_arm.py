@@ -86,9 +86,30 @@ BOUND_MARGIN = 0.003  # rad, kept inside +-pi so a small tracking overshoot of t
 
 
 def _keep_inside_pi(positions):
-    """The 7 joint `positions` with the continuous joints limited to +-(pi - BOUND_MARGIN)."""
+    """The 7 joint `positions` (one goal, not a path) with the continuous joints wrapped into +-pi (the same angle), then
+    kept BOUND_MARGIN inside it. For a trajectory use _continuous_tracks: wrapping its points one by one puts a 360 deg
+    jump between two of them."""
     limit = np.pi - BOUND_MARGIN
-    return [float(np.clip(p, -limit, limit)) if i in CONTINUOUS else float(p) for i, p in enumerate(positions)]
+    return [float(np.clip((p + np.pi) % (2 * np.pi) - np.pi, -limit, limit)) if i in CONTINUOUS else float(p)
+            for i, p in enumerate(positions)]
+
+
+def _continuous_tracks(rows):
+    """The trajectory's points (rows of 7 positions) with each continuous joint's track made continuous (no jump between
+    two points) and shifted by a whole number of turns so that it ENDS inside +-(pi - BOUND_MARGIN): the arm ends inside
+    +-pi, so MoveIt accepts the next start state; the controller moves the current reading to the first point by whole
+    turns itself (checked on the fake arm).
+    History: clipping each point froze a joint that had to cross +-pi while the others moved (the gripper hit the base,
+    2026-12-01); wrapping each point put a 360 deg jump between two points, which the controller interpolates literally
+    (Joint Fault on the real arm, 2026-12-02)."""
+    q = np.array(rows, float).reshape(len(rows), -1)
+    limit = np.pi - BOUND_MARGIN
+    for i in CONTINUOUS:
+        track = np.unwrap(q[:, i])
+        track -= 2 * np.pi * np.round(track[-1] / (2 * np.pi))
+        track[-1] = np.clip(track[-1], -limit, limit)
+        q[:, i] = track
+    return q.tolist()
 
 
 def _seconds(d):
@@ -391,8 +412,9 @@ class GrArm(Node, ABC):
 
     def _run_trajectory(self, handle, trajectory):
         """Send `trajectory` to the arm controller; finish `handle` when it is done."""
-        for point in trajectory.points:  # a joint just past +-pi would make MoveIt reject every later plan
-            point.positions = _keep_inside_pi(point.positions)
+        if trajectory.points:  # continuous joints: no jump between points, and the arm ends inside +-pi (for MoveIt)
+            for point, row in zip(trajectory.points, _continuous_tracks([p.positions for p in trajectory.points])):
+                point.positions = [float(v) for v in row]
         goal = FollowJointTrajectory.Goal()
         goal.trajectory = trajectory
 

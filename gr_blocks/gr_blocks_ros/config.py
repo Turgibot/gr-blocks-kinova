@@ -6,6 +6,11 @@ default_parent(), which finds the installed parent json.
 
 prints the resolved config (or writes it to FILE). Nothing is written back to a source file.
 
+Layers, in order: the parent, the experiment's json, the calibration (mode real only), the overrides. The calibration is the
+newest file of each kind under CALIBRATION_DIR (env GR_BLOCKS_CALIBRATION_DIR, default ~/.config/gr_blocks/calibration):
+<kind>/<YYYY-MM-DD_HHMMSS>.json, e.g. table/ (gr_blocks_ros.tools.table_calibrate, each morning), kinect/ (later). Only
+the file's "config" object is merged (same rules as an experiment's json); the rest of the file is the measurement record.
+
 Merge rules (merge()):
   - dicts merge key by key, recursively; lists and scalars replace;
   - a DATA_MAP (a dict whose keys are data, e.g. the columns of "towers.sim") is replaced as a whole;
@@ -22,6 +27,8 @@ import sys
 EXPERIMENT_JSON = "experiment.json"  # in each experiment folder; optional (no file = no overrides)
 DATA_MAPS = {"towers.sim", "towers.real", "placed.sim", "placed.real", "cubes", "calibration"}  # replaced as a whole by a child or an override
 FREE = {"custom"}  # a sub-experiment's own settings: any keys
+CALIBRATION_ENV = "GR_BLOCKS_CALIBRATION_DIR"
+CALIBRATION_DEFAULT = os.path.join("~", ".config", "gr_blocks", "calibration")
 RESOLVED = "_resolved"  # added to the result: where it came from (parent, experiment, overrides)
 
 
@@ -79,7 +86,7 @@ def merge(parent, child, path=""):
                 continue
             raise ConfigError(f"{full}: unknown key (not in the parent json)")
         _check_type(full, parent[key], value)
-        if isinstance(value, dict) and full not in DATA_MAPS:
+        if isinstance(value, dict) and full not in DATA_MAPS and isinstance(parent[key], dict):  # a parent null takes it whole
             result[key] = merge(parent[key], value, full)
         else:
             result[key] = copy.deepcopy(value)
@@ -134,6 +141,33 @@ def _set(cfg, keys, value):
     cfg[keys[-1]] = value
 
 
+def calibration_dir():
+    """The folder of the calibration files (env GR_BLOCKS_CALIBRATION_DIR, else ~/.config/gr_blocks/calibration)."""
+    return os.path.expanduser(os.environ.get(CALIBRATION_ENV) or CALIBRATION_DEFAULT)
+
+
+def calibration_files(folder=None):
+    """{kind: path of its newest file} under the calibration folder (kinds = its sub-folders; names sort by time)."""
+    folder = folder or calibration_dir()
+    if not os.path.isdir(folder):
+        return {}
+    newest = {}
+    for kind in sorted(os.listdir(folder)):
+        files = sorted(f for f in os.listdir(os.path.join(folder, kind)) if f.endswith(".json")) \
+            if os.path.isdir(os.path.join(folder, kind)) else []
+        if files:
+            newest[kind] = os.path.join(folder, kind, files[-1])
+    return newest
+
+
+def _mode(cfg, overrides):
+    """The mode after the overrides (the calibration layer depends on it, and goes before them)."""
+    trial = copy.deepcopy(cfg)
+    for text in overrides:
+        apply_override(trial, text)
+    return trial.get("mode")
+
+
 def resolve(experiment_dir=None, overrides=(), parent=None):
     """The resolved config: the parent json (default_parent() if None), merged with experiment_dir/experiment.json
     (if there is one), then the overrides ("key=value"). Adds RESOLVED: {"parent", "experiment", "overrides"}."""
@@ -151,12 +185,22 @@ def resolve(experiment_dir=None, overrides=(), parent=None):
                 raise ConfigError(f"{child_path}: {error}") from None
         else:
             child_path = None
+    used = {}
+    if _mode(cfg, overrides) == "real":
+        for kind, path in calibration_files().items():
+            try:
+                cfg = merge(cfg, load_json(path).get("config", {}))
+            except ConfigError as error:
+                raise ConfigError(f"{path}: {error}") from None
+            used[kind] = os.path.abspath(path)
     for text in overrides:
         apply_override(cfg, text)
     cfg[RESOLVED] = {"parent": os.path.abspath(parent),
                      "experiment": os.path.abspath(experiment_dir) if experiment_dir else None,
                      "experiment_json": os.path.abspath(child_path) if child_path else None,
                      "overrides": list(overrides)}
+    if used:
+        cfg[RESOLVED]["calibration"] = used
     return cfg
 
 
